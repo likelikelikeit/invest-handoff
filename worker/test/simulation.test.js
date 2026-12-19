@@ -123,6 +123,24 @@ describe('모의투자 회계·권한',()=>{
     await order(await thesis());await snapshotSimulation(env,tue);expect((await getPerformance(env,aid,tue)).snapshots).toHaveLength(0);
     await settleSimulation(env,tue);await snapshotSimulation(env,tue);expect((await getPerformance(env,aid,tue)).snapshots).toHaveLength(1);
   });
+  it('v2/v3 대회에서 다음 거래일을 기다리는 미체결 주문은 일별 스냅샷을 막지 않는다',async()=>{
+    env.DB.raw.exec("UPDATE sim_contests SET status='ended'");
+    env.SIM_INTRADAY_ENABLED='true';
+    const c=await createContest(env,{name:'장중',initial_cash:1000000,execution_mode:'intraday'},mon);
+    const a2=env.DB.raw.prepare('SELECT id FROM sim_accounts WHERE contest_id=? LIMIT 1').get(c.id).id;
+    const t2=await thesis(a2,sid);
+    // 미국 장 마감(20:00Z) 후 21:30Z에 넣은 주문은 다음 거래일 대상 -> 22:10Z 스냅샷을 막지 않아야 함
+    const afterClose=at('2026-10-27T21:30:00Z'), snapAt=at('2026-10-27T22:10:00Z');
+    env.DB.raw.prepare("INSERT INTO sim_intraday_quotes(security_id,price,price_at,fetched_at,source) VALUES(?,?,?,?,?)").run(sid,105,'2026-10-27T20:00:00Z','2026-10-27T20:05:00Z','test');
+    await submitOrder(env,a2,{thesis_id:t2.id,side:'buy',qty:1,reason:'장마감 후 주문',client_order_id:'after-close'},afterClose);
+    await snapshotSimulation(env,snapAt);
+    expect((await getPerformance(env,a2,snapAt)).snapshots).toHaveLength(1);
+    // 반대로 장중(15:00Z)에 넣어 이미 체결 가능했던 주문이 pending이면 스냅샷을 보류한다
+    env.DB.raw.exec('DELETE FROM sim_snapshots');
+    await submitOrder(env,a2,{thesis_id:t2.id,side:'buy',qty:1,reason:'장중 주문',client_order_id:'intraday-eligible'},at('2026-10-27T15:00:00Z'));
+    await snapshotSimulation(env,snapAt);
+    expect((await getPerformance(env,a2,snapAt)).snapshots).toHaveLength(0);
+  });
   it('미국 자정 UTC 이후에도 직전 마감일을 유지한다',()=>{
     expect(marketDate(at('2026-10-28T01:00:00Z'),'US')).toBe('2026-10-27');
     expect(completedDate(at('2026-10-28T01:00:00Z'),'US')).toBe('2026-10-27');

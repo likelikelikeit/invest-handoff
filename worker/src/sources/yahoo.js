@@ -197,13 +197,15 @@ export async function quoteBatch(env, symbols) {
 }
 
 const SUMMARY_MODULES = [
-  "financialData", "earningsTrend", "calendarEvents", "defaultKeyStatistics",
+  "financialData", "earningsTrend", "calendarEvents", "defaultKeyStatistics", "quoteType",
 ].join(",");
 
 /** quoteSummary 원본 → 컨센서스 추정치와 다음 실적일. */
 export function parseYahooSummary(data, asOf) {
   const x = data?.quoteSummary?.result?.[0];
-  if (!x) return { estimates: [], earningsDate: null, financialCurrency: null };
+  if (!x) return { estimates: [], earningsDate: null, financialCurrency: null, quoteType: null, isEtf: false };
+  const quoteType = x.quoteType?.quoteType || null;
+  const isEtf = quoteType === "ETF" || Boolean(x.defaultKeyStatistics?.fundFamily);
   const fd = x.financialData || {};
   const financialCurrency = typeof fd.financialCurrency === "string" && /^[A-Z]{3}$/.test(fd.financialCurrency)
     ? fd.financialCurrency : null;
@@ -233,7 +235,7 @@ export function parseYahooSummary(data, asOf) {
   // 야후가 '추정'이라고 표시한 날짜면 예상, 아니라고 하면 확정, 표시가 없으면 모름(null)
   const flag = ce?.isEarningsDateEstimate;
   const earningsConfirmed = flag === true ? 0 : flag === false ? 1 : null;
-  return { estimates: estimates.map((e) => ({ ...e, as_of: asOf, source: "yahoo" })), earningsDate, earningsConfirmed, financialCurrency };
+  return { estimates: estimates.map((e) => ({ ...e, as_of: asOf, source: "yahoo" })), earningsDate, earningsConfirmed, financialCurrency, quoteType, isEtf };
 }
 
 const SERIES_TYPES = [
@@ -458,6 +460,8 @@ export async function yahooFundamentals(env, symbol, now = new Date(), { listing
     financialCurrency: sourceCurrency,
     financialToListingRate: fx?.latestRate ?? null,
     financialRateAsOf: fx?.rateAsOf ?? null,
+    quoteType: s.quoteType,
+    isEtf: s.isEtf,
     errors,
   };
 }

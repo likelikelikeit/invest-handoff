@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalize, snapInteger, guessYsym, num } from "./normalize.js";
+import { normalize, toMergeRow, snapInteger, guessYsym, num } from "./normalize.js";
 
 describe("snapInteger", () => {
   it("나눗셈 찌꺼기는 정수로 맞춘다", () => {
@@ -37,6 +37,13 @@ describe("normalize 수량 역산", () => {
 
   it("화면에 수량이 있으면 그 값을 쓴다", () => {
     expect(normalize({ ...base, qty: 4.134, avgPrice: 187057, currentPrice: 200000 }, 1).qty).toBe(4.134);
+  });
+
+  it("USD 종목에 환율이 없으면 원화로 잘못 표시하지 않고 avg_ccy를 USD로 유지한다", () => {
+    const n = normalize({ name: "엔비디아", tick: "NVDA", currency: "USD", qty: 5, avgPrice: 120, currentPrice: 130 }, 0);
+    expect(n.avg).toBe(120);
+    expect(n.avgCcy).toBe("USD");
+    expect(toMergeRow(n).avg_ccy).toBe("USD");
   });
 });
 

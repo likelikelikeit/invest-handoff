@@ -49,4 +49,16 @@ describe('대회 종료 공통 평가 스냅샷',()=>{
     await expect(submitOrder(env,aid,{...body,client_order_id:'two'},ended)).rejects.toThrow('종료된 대회');
     expect((await getAccount(env,aid,ended)).equity).toBe(112000);
   });
+  it('미국 종목 종료 스냅샷의 날짜 문자열(YYYY-MM-DD)은 하루 밀리지 않고 그대로 표시된다',async()=>{
+    const usId=env.DB.raw.prepare("INSERT INTO sim_securities(name,ticker,ysym,market,currency,created_at) VALUES('엔비디아','NVDA','NVDA','US','USD',?) RETURNING id").get(started.toISOString()).id;
+    env.DB.raw.prepare('INSERT INTO sim_positions(account_id,security_id,qty,cost_krw) VALUES(?,?,?,?)').run(aid,usId,2,300000);
+    env.DB.raw.prepare("INSERT INTO sim_prices(security_id,date,open,close) VALUES(?,?,?,?)").run(usId,'2026-10-27',110,120);
+    env.DB.raw.prepare("INSERT INTO sim_fx(date,close) VALUES(?,?)").run('2026-10-27',1300);
+    const afterUsClose=new Date('2026-10-27T22:00:00Z'); // 18:00 EDT
+    await finishSimulationContest(env,cid,afterUsClose);
+    const acc=await getAccount(env,aid,afterUsClose);
+    const nvda=acc.holdings.find(h=>h.ticker==='NVDA');
+    expect(nvda.price_date).toBe('2026-10-27');
+    expect(nvda.price_at).toBeNull();
+  });
 });

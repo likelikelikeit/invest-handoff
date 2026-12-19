@@ -113,6 +113,18 @@ describe("조회", () => {
     expect(r.tags[0]).toMatchObject({ tag: "AI", n: 2 });
     expect(r.tags.map((t) => t.tag)).toContain("매크로");
   });
+
+  it("100건 넘는 메모 조회도 json_each로 안전하게 연결 종목을 읽는다", async () => {
+    const ins = env.DB.raw.prepare("INSERT INTO notes (created_at, title) VALUES (?, ?) RETURNING id");
+    const link = env.DB.raw.prepare("INSERT INTO note_securities (note_id, security_id) VALUES (?, ?)");
+    for (let i = 0; i < 120; i++) {
+      const id = ins.get("2026-02-01T00:00:00+09:00", "메모 " + i).id;
+      if (i % 10 === 0) link.run(id, ids.amd);
+    }
+    const r = await body(await listNotes(req(), env, H, {}, url("?limit=150")));
+    expect(r.notes.length).toBe(122);
+    expect(r.notes.filter((n) => n.securities.length > 0).length).toBe(13);
+  });
 });
 
 describe("편집·삭제", () => {

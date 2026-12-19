@@ -89,8 +89,12 @@
   $effect(() => { if (data.loaded) loadScenarios(); });
   async function delScenario(sc) {
     if (!confirm("'" + sc.name + "' 시뮬을 지울까요?")) return;
-    await api("/portfolio/scenarios/" + sc.id, { method: "DELETE" });
-    loadScenarios();
+    try {
+      await api("/portfolio/scenarios/" + sc.id, { method: "DELETE" });
+      loadScenarios();
+    } catch (e) {
+      toast("실패: " + e.message);
+    }
   }
 
   // ── 시뮬 모드 ──

@@ -189,8 +189,9 @@ export async function getAccount(env,aid,now=new Date()) {
       const saved=await rows(env,'SELECT * FROM sim_final_holdings WHERE account_id=? ORDER BY name',aid);
       const holdings=saved.map(p=>{
         const ok=p.price>0&&p.fx>0;
-        const priceDate=p.price_at?(a.rules_version!=='1'?marketDate(new Date(p.price_at),p.market):p.price_at):null;
-        return {...p,price_date:priceDate,price_at:a.rules_version!=='1'?p.price_at:null,stale:!ok,
+        const dateOnly=typeof p.price_at==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(p.price_at);
+        const priceDate=p.price_at?(dateOnly||a.rules_version==='1'?p.price_at:marketDate(new Date(p.price_at),p.market)):null;
+        return {...p,price_date:priceDate,price_at:a.rules_version!=='1'&&!dateOnly?p.price_at:null,stale:!ok,
           value_krw:ok?p.qty*p.price*p.fx:null,pnl_krw:ok?p.qty*p.price*p.fx-p.cost_krw:null};
       });
       return {...a,cash:final.cash,holdings,equity:final.equity,return_pct:final.return_pct,
@@ -253,8 +254,32 @@ export async function settleSimulation(env,now=new Date(),budget=40) {
   return {processed,used};
 }
 export async function snapshotSimulation(env,now=new Date()) {
-  const pending=await env.DB.prepare("SELECT COUNT(*) AS n FROM sim_orders o JOIN sim_securities s ON s.id=o.security_id JOIN sim_accounts a ON a.id=o.account_id JOIN sim_contests c ON c.id=a.contest_id WHERE o.status='pending' AND c.status='active' AND (c.rules_version IN ('2','3') OR EXISTS(SELECT 1 FROM sim_prices WHERE security_id=o.security_id AND date>o.market_date AND date<=CASE s.market WHEN 'KR' THEN ? ELSE ? END))").bind(completedDate(now,'KR'),completedDate(now,'US')).first();
-  if(pending.n)return;
+  const kr=completedDate(now,'KR'),us=completedDate(now,'US');
+  const pending=await rows(env,
+    "SELECT o.created_at,o.market_date,s.market,c.rules_version,iq.price_at AS intraday_at," +
+    "EXISTS(SELECT 1 FROM sim_prices WHERE security_id=o.security_id AND date>o.market_date AND date<=CASE s.market WHEN 'KR' THEN ? ELSE ? END) AS has_bar " +
+    "FROM sim_orders o JOIN sim_securities s ON s.id=o.security_id JOIN sim_accounts a ON a.id=o.account_id JOIN sim_contests c ON c.id=a.contest_id " +
+    "LEFT JOIN sim_intraday_quotes iq ON iq.security_id=o.security_id " +
+    "WHERE o.status='pending' AND c.status='active'",
+    kr,us
+  );
+  const nowIsoStr=iso(now);
+  const eligible=pending.some(o=>{
+    if(o.rules_version==='1') return !!o.has_bar;
+    const cutoff=o.market==='KR'?kr:us;
+    if(o.has_bar || o.market_date < cutoff) return true;
+    if(o.created_at >= nowIsoStr) return false;
+    if(o.rules_version==='3') {
+      if(o.market_date > cutoff) return false;
+      const p=formatter(o.market,'session').formatToParts(new Date(o.created_at));
+      const g=t=>p.find(x=>x.type===t)?.value;
+      const mins=Number(g('hour'))*60+Number(g('minute'));
+      const openMin=o.market==='KR'?540:570;
+      return mins < openMin && !!o.intraday_at && o.intraday_at > o.created_at && o.intraday_at <= nowIsoStr;
+    }
+    return !!o.intraday_at && o.intraday_at > o.created_at && o.intraday_at <= nowIsoStr;
+  });
+  if(eligible)return;
   const accounts=await rows(env,"SELECT a.id FROM sim_accounts a JOIN sim_contests c ON c.id=a.contest_id WHERE c.status='active' LIMIT 4");
   for(const a of accounts){
     const v=await getAccount(env,a.id,now);

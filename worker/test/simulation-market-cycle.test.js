@@ -62,4 +62,25 @@ describe('모의 시세 확인 순서', () => {
     const account=await getAccount(env,aid,now);
     expect(account.complete).toBe(false); expect(account.equity).toBeNull();
   });
+  it('대회 시작 후 5거래일 넘게 지나 추가된 신규 종목도 이전 체결·보유가 없으면 정상 처리한다', async () => {
+    const oldContest = { ...contest, created_at: new Date((open - 20 * 86400) * 1000).toISOString() };
+    await order();
+    expect(await processSimulationSymbol(env,security,oldContest,reference(),feed(),now)).toMatchObject({filled:1});
+    expect(env.DB.raw.prepare('SELECT status FROM sim_market_checks').get().status).toBe('ok');
+  });
+  it('대회 시작 후 5거래일 넘게 지났는데 이전 보유가 있으면 이력 확인 보류를 유지한다', async () => {
+    const oldContest = { ...contest, created_at: new Date((open - 20 * 86400) * 1000).toISOString() };
+    env.DB.raw.prepare('INSERT INTO sim_positions(account_id,security_id,qty,cost_krw) VALUES(?,?,?,?)').run(aid,sid,5,5000);
+    expect(await processSimulationSymbol(env,security,oldContest,reference(),feed(),now)).toMatchObject({filled:null,waiting:true});
+    expect(env.DB.raw.prepare('SELECT status,detail FROM sim_market_checks').get()).toMatchObject({status:'hold',detail:'거래일 또는 기업행동 이력 확인 필요'});
+  });
+  it('평일 휴장일이나 5일 연휴에는 시세를 hold로 오판하지 않는다', async () => {
+    const holidayNow = new Date((today.end + 5 * 86400) * 1000);
+    const data = { ...feed(), marketTime: today.end, fetchedAt: holidayNow.toISOString() };
+    expect(await processSimulationSymbol(env,security,contest,reference(),data,holidayNow)).toMatchObject({filled:0});
+    expect(env.DB.raw.prepare('SELECT status FROM sim_market_checks').get().status).toBe('ok');
+    const tooOldNow = new Date((today.end + 11 * 86400) * 1000);
+    expect(await processSimulationSymbol(env,security,contest,reference(),{...data,fetchedAt:tooOldNow.toISOString()},tooOldNow)).toMatchObject({filled:null,waiting:true});
+    expect(env.DB.raw.prepare('SELECT status FROM sim_market_checks').get().status).toBe('hold');
+  });
 });

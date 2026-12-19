@@ -5,6 +5,7 @@ import { nowIso } from "../lib/time.js";
 import { upsertMacroStmt, dotsId, LONG_RUN_DATE } from "../lib/macro.js";
 import { runMisc } from "../cron/misc.js";
 import { rotateFundamentals } from "../cron/weekly.js";
+import { meter } from "../lib/budget.js";
 
 const KINDS = ["earnings", "macro", "corporate", "custom"];
 const isDate = (s) => /^\d{4}-\d\d-\d\d$/.test(String(s || ""));
@@ -109,13 +110,18 @@ export async function saveDots(request, env, headers) {
 // 실적일은 순환이 받는다(cron/weekly.js). 이 요청 하나의 예산만큼만 진행하고, 나머지는 5분 틱이 이어서 한다.
 export async function refreshMacro(request, env, headers, _p, url) {
   const now = new Date();
-  const report = await runMisc(env, now, { backfill: url.searchParams.get("backfill") === "1" });
-  let fundamentals = null;
+  const m = meter(env);
   try {
-    const r = await rotateFundamentals(env, now);
-    fundamentals = { done: r.cursor, total: r.total };
-  } catch (e) {
-    report.errors.push("재무 순환: " + String(e?.message || e));
+    const report = await runMisc(env, now, { backfill: url.searchParams.get("backfill") === "1" });
+    let fundamentals = null;
+    try {
+      const r = await rotateFundamentals(env, now, m);
+      fundamentals = { done: r.cursor, total: r.total };
+    } catch (e) {
+      report.errors.push("재무 순환: " + String(e?.message || e));
+    }
+    return json({ ok: true, report: { ...report, fundamentals } }, 200, headers);
+  } finally {
+    m.restore();
   }
-  return json({ ok: true, report: { ...report, fundamentals } }, 200, headers);
 }

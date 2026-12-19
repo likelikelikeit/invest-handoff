@@ -99,7 +99,7 @@ describe("의견 초안 승인", () => {
     const id = insertDraft("view", payload({ security_id: ids.nvda }), "2026-09-20T11:00:00.000Z");
     const r = await body(await applyDraft(req({}), env, H, { id }));
 
-    expect(r.view.created_at).toBe("2026-09-20T11:00:00.000Z"); // 승인 시각이 아니라 제출 시각
+    expect(r.view.created_at).toBe("2026-09-20T20:00:00+09:00"); // 승인 시각이 아니라 제출 시각 (KST ISO)
     expect(r.view.price_at).toBe(120);
     expect(r.view.price_at_source).toBe("close 2026-09-18");
     expect(r.view.upside_pct).toBeCloseTo(0.25, 6); // 얼린 가격 기준
@@ -129,7 +129,7 @@ describe("메모 초안 승인", () => {
 
     const r = await body(await applyDraft(req({}), env, H, { id }));
     expect(r.note.title).toBe("에이전틱 AI 확산으로 CPU 주목");
-    expect(r.note.created_at).toBe("2026-09-21T09:30:00.000Z");
+    expect(r.note.created_at).toBe("2026-09-21T18:30:00+09:00");
     expect(r.note.tags).toEqual(["AI"]);
     expect(r.note.securities.map((s) => s.ticker)).toEqual(["NVDA"]);
     expect(JSON.parse(env.DB.raw.prepare("SELECT result FROM import_drafts WHERE id = ?").get(id).result).note_id).toBe(r.note.id);

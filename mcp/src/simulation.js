@@ -1,5 +1,6 @@
 // 별도 경로·계좌 키. 실제 투자 데이터와 다른 참가자의 분석은 노출하지 않는다.
 import { authenticateSim,account,marketData,registerSecurity,saveThesis,submitOrder,cancelOrder,getOrders,getAccount,getPerformance,SIM_RULES,SIM_INTRADAY_RULES,SIM_OPEN_RULES } from '../../worker/src/lib/simulation.js';
+import { CORS } from './http.js';
 const schema=properties=>({type:'object',properties,additionalProperties:false});
 const str={type:'string'},num={type:'integer',minimum:1};
 export const SIM_TOOLS=[
@@ -47,10 +48,10 @@ export async function handleSimRpc(body,env,aid) {
   }catch(e){return ok({isError:true,content:[{type:'text',text:String(e.message||e)}]});}
 }
 export async function simulationEndpoint(request,env) {
-  if(request.method!=='POST')return new Response('POST만 받습니다',{status:405});
+  if(request.method!=='POST')return new Response('POST만 받습니다',{status:405,headers:CORS});
   let aid;
-  try{aid=await authenticateSim(request,env);}catch(e){if(e.status!==401)throw e;return Response.json({error:e.message},{status:401,headers:{'WWW-Authenticate':'Bearer realm="invest-simulation"','Cache-Control':'no-store'}});}
-  let body;try{body=await request.json();}catch{return Response.json({error:'본문이 올바른 JSON이 아닙니다'},{status:400});}
+  try{aid=await authenticateSim(request,env);}catch(e){if(e.status!==401)throw e;return Response.json({error:e.message},{status:401,headers:{...CORS,'WWW-Authenticate':'Bearer realm="invest-simulation"','Cache-Control':'no-store'}});}
+  let body;try{body=await request.json();}catch{return Response.json({error:'본문이 올바른 JSON이 아닙니다'},{status:400,headers:CORS});}
   const result=await handleSimRpc(body,env,aid);
-  return result?Response.json(result,{headers:{'Cache-Control':'no-store'}}):new Response(null,{status:202});
+  return result?Response.json(result,{headers:{...CORS,'Cache-Control':'no-store'}}):new Response(null,{status:202,headers:CORS});
 }

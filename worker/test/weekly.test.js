@@ -3,8 +3,11 @@ import { makeDb } from "./d1shim.js";
 
 vi.mock("../src/sources/yahoo.js", () => ({
   // globalThis.__yahooFetches만큼 실제로 fetch를 부르는 척한다 (예산 시험용)
-  yahooFundamentals: async () => {
+  yahooFundamentals: async (_env, symbol) => {
     for (let i = 0; i < (globalThis.__yahooFetches || 0); i++) await fetch("https://yahoo.test");
+    if (symbol === "SOXL") {
+      return { financials: [], estimates: [], earningsDate: null, quoteType: "ETF", isEtf: true, errors: [] };
+    }
     return {
     financials: [{ period_end: "2026-07-31", period_type: "Q", revenue: 10, operating_income: 2, net_income: 1, eps: 1, bps: 2, ebitda: 3, net_debt: -1, shares_out: 10, raw: "{}", source: "yahoo" }],
     estimates: [{ source: "yahoo", as_of: "2026-09-19", fiscal_year: null, eps: null, revenue: null, target_price: 300, rating_mean: 1.2, n_analysts: 40, raw: "{}" }],
@@ -62,6 +65,17 @@ describe("재무 순환", () => {
     expect(JSON.parse((await env.DB.prepare("SELECT value FROM meta WHERE key='cron:fund'").first()).value)).toMatchObject({ updated_today: 2, done: true });
     // 그날 한 바퀴를 다 돌았으면 다음 틱은 아무것도 하지 않는다
     expect(await rotateFundamentals(env, new Date("2026-09-18T14:05:00Z"))).toMatchObject({ attempted: 0, done: true });
+  });
+
+  it("ETF 종목(SOXL 등)은 재무 오류를 남기지 않고 조용히 건너뛴다", async () => {
+    const env = { DB: makeDb() };
+    const at = "2026-09-19T00:00:00+09:00";
+    const id = env.DB.raw.prepare("INSERT INTO securities (name,ticker,ysym,market,currency,created_at,updated_at) VALUES (?,?,?,?,?,?,?) RETURNING id")
+      .get("Direxion Semiconductor Bull 3X", "SOXL", "SOXL", "US", "USD", at, at).id;
+    env.DB.raw.prepare("INSERT INTO positions VALUES (?,10,30,'USD','manual',?)").run(id, at);
+
+    const report = await rotateFundamentals(env, new Date("2026-09-19T14:00:00Z"));
+    expect(report).toMatchObject({ updated: 0, attempted: 1, total: 1, done: true, errors: [] });
   });
 });
 

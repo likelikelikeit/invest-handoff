@@ -108,8 +108,9 @@ describe("재무 D1 저장과 조회", () => {
     await upsertFinancialsStmt(env, 5, [{ ...base, revenue: 999, bps: null, ebitda: null, shares_out: null, source: "naver" }], at).run();
     await upsertEstimatesStmt(env, 5, [{ source: "naver", as_of: "2026-09-19", fiscal_year: null, eps: null, revenue: null, target_price: 100, rating_mean: 4, n_analysts: null, raw: "{}" }]).run();
     await upsertEstimatesStmt(env, 5, [{ source: "naver", as_of: "2026-09-19", fiscal_year: null, eps: null, revenue: null, target_price: 120, rating_mean: 4.1, n_analysts: null, raw: "{}" }]).run();
-    await upsertEarningsStmt(env, 5, "2026-10-30", at).run();
-    await upsertEarningsStmt(env, 5, "2026-10-30", at).run();
+    const futureEarnings = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    await upsertEarningsStmt(env, 5, futureEarnings, at).run();
+    await upsertEarningsStmt(env, 5, futureEarnings, at).run();
 
     const f = await env.DB.prepare("SELECT revenue,bps,ebitda,shares_out,source FROM financials WHERE security_id=5").first();
     expect(f).toEqual({ revenue: 110, bps: 5, ebitda: 6, shares_out: 7, source: "dart" });
@@ -120,7 +121,7 @@ describe("재무 D1 저장과 조회", () => {
     const body = await res.json();
     expect(body.financials[0].source).toBe("dart");
     expect(body.estimates[0].target_price).toBe(120);
-    expect(body.next_earnings.date).toBe("2026-10-30");
+    expect(body.next_earnings.date).toBe(futureEarnings);
     expect(body.security.valuation_ready).toBe(true);
     expect(body.financials[0]).toMatchObject({ currency: "KRW", source_currency: "KRW", fx_rate: 1 });
   });

@@ -2,7 +2,7 @@
 // 경로: 메타데이터 2개(.well-known) + OAuth 3개(register/authorize/token) + /mcp.
 // invest-api와 같은 D1을 읽는다. 투자 데이터는 절대 쓰지 않는다(쓰는 건 mcp_* 토큰 테이블뿐).
 
-import { json, html, CORS, HttpError } from "./http.js";
+import { json, html, CORS, HttpError, escapeHtml } from "./http.js";
 import { authServerMetadata, resourceMetadata, register, authorizePage, authorizeApprove, token, verifyAccess } from "./oauth.js";
 import { handleRpc } from "./mcp.js";
 import { simulationEndpoint } from './simulation.js';
@@ -14,11 +14,11 @@ const unauthorized = (origin, message) =>
       'Bearer realm="invest-note", resource_metadata="' + origin + '/.well-known/oauth-protected-resource"',
   });
 
-const ERROR_PAGE = (message) => `<!doctype html><html lang="ko"><meta charset="utf-8">
+const ERROR_PAGE = (message, { raw = false } = {}) => `<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>연결 오류</title>
 <body style="font-family:system-ui,sans-serif;padding:32px;line-height:1.6">
-<h1 style="font-size:18px">연결할 수 없습니다</h1><p>${message}</p></body></html>`;
+<h1 style="font-size:18px">연결할 수 없습니다</h1><p>${raw ? message : escapeHtml(message)}</p></body></html>`;
 
 export default {
   async fetch(request, env) {
@@ -65,7 +65,7 @@ export default {
         return json({ ok: true, at: new Date().toISOString(), server: "invest-mcp", tokens: row.n });
       }
 
-      if (path === "/") return html(ERROR_PAGE("여기는 MCP 서버입니다. Claude의 커스텀 커넥터에 <code>" + origin + "/mcp</code>를 등록하세요."));
+      if (path === "/") return html(ERROR_PAGE("여기는 MCP 서버입니다. Claude의 커스텀 커넥터에 <code>" + escapeHtml(origin) + "/mcp</code>를 등록하세요.", { raw: true }));
       return json({ error: "not_found", error_description: "없는 경로입니다" }, 404);
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
