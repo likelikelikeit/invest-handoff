@@ -131,6 +131,16 @@ describe("get_investment_views", () => {
     expect(r.views.find((v) => v.backdated).created_at).toBe("2025-06-03T00:00:00+09:00");
     expect(r.rule).toContain("소급");
   });
+
+  it("UTC(Z)와 KST(+09:00) 시각이 섞여도 실제 최신 의견을 고른다", async () => {
+    // 기존 NVDA 최신은 2026-09-10T09:00:00+09:00 (= 00:00Z). 02:00Z(= 11:00+09:00)는 문자열은 작아도 실제로는 최신
+    env.DB.raw.prepare(
+      "INSERT INTO views (security_id, created_at, rating, rating_score, target_price, target_ccy, horizon_months, price_at, price_at_source, upside_pct) " +
+      "VALUES ((SELECT id FROM securities WHERE ticker='NVDA'), '2026-09-10T02:00:00.000Z', '중립', 0, 130, 'USD', 12, 120, 'test', 0.0833)"
+    ).run();
+    const r = await run("get_investment_views");
+    expect(r.views.find((v) => v.ticker === "NVDA").rating).toBe("중립");
+  });
 });
 
 describe("get_company_view", () => {
@@ -180,6 +190,13 @@ describe("get_company_view", () => {
     expect(r.valuation.per_ttm).toBeNull();
     expect(r.valuation.pbr).toBeNull();
     expect(r.valuation.note).toContain("환산되지 않아");
+  });
+
+  it("미국 종목의 평단이 KRW로 저장돼 있어도 환율 환산으로 return_pct를 계산한다", async () => {
+    // NVDA 현재가 120 USD * 1300 = 156,000 KRW. 평단 130,000 KRW → 수익률 +20%
+    env.DB.raw.prepare("UPDATE positions SET avg_price = 130000, avg_ccy = 'KRW' WHERE security_id = (SELECT id FROM securities WHERE ticker='NVDA')").run();
+    const r = await run("get_company_view", { ticker: "NVDA" });
+    expect(r.position.return_pct).toBe(20);
   });
 });
 

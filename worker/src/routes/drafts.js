@@ -61,7 +61,7 @@ export async function applyDraft(request, env, headers, p) {
     if (!sec) throw new HttpError(404, "종목 " + v.security_id + "이(가) 없습니다");
     const f = viewFields(v, false);
     const view = await insertView(env, {
-      securityId: sec.id, currency: sec.currency, createdAt: d.proposed_at, fields: f,
+      securityId: sec.id, currency: sec.currency, createdAt: nowIso(new Date(d.proposed_at)), fields: f,
       snapshot: v.snapshot,
     });
     await resolve(env, p.id, "applied", { view_id: view.id });
@@ -73,7 +73,7 @@ export async function applyDraft(request, env, headers, p) {
     const note = await insertNote(env, {
       fields: noteFields(p2, false),
       securities: Array.isArray(p2.securities) ? p2.securities : [],
-      createdAt: d.proposed_at,          // 대화에서 정리한 그 시각
+      createdAt: nowIso(new Date(d.proposed_at)), // 대화에서 정리한 그 시각
     });
     await resolve(env, p.id, "applied", { note_id: note.id });
     return json({ ok: true, note }, 200, headers);

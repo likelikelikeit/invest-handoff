@@ -182,4 +182,19 @@ describe("views (실제 SQLite)", () => {
       expect(r.view.price_at_source).toMatch(/^yahoo\(delayed\)/);
     });
   });
+
+  it("latestViews는 UTC(Z)와 KST(+09:00) 시각이 섞여도 실제 시각 기준으로 최신을 고른다", async () => {
+    env.DB.raw.prepare(
+      "INSERT INTO views (security_id, created_at, rating, rating_score, target_price, target_ccy, horizon_months, price_at, price_at_source, upside_pct) " +
+      "VALUES (5, '2026-09-20T15:00:00+09:00', '보유', 1, 200, 'USD', 12, 200, 'test', 0)"
+    ).run();
+    // 2026-09-20T11:00:00Z == 2026-09-20T20:00:00+09:00 (문자열상 11 < 15이지만 실제로는 5시간 더 최신)
+    env.DB.raw.prepare(
+      "INSERT INTO views (security_id, created_at, rating, rating_score, target_price, target_ccy, horizon_months, price_at, price_at_source, upside_pct) " +
+      "VALUES (5, '2026-09-20T11:00:00.000Z', '적극 매수', 4, 300, 'USD', 12, 200, 'test', 0.5)"
+    ).run();
+    const latest = await body(await latestViews(req(), env, H));
+    expect(latest.views).toHaveLength(1);
+    expect(latest.views[0].rating).toBe("적극 매수");
+  });
 });

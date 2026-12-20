@@ -50,4 +50,25 @@ describe('모의투자 화면',()=>{
     [...target.querySelectorAll('button')].find(b=>b.textContent==='주문·체결').click();flushSync();
     expect(target.textContent).toContain('체결 대기');expect(target.textContent).toContain('정규장 시세 확인 필요');
   });
+  it('대회 규칙 상세 영역이 선택된 대회의 규칙(selectedRules)을 표시한다',async()=>{
+    mocks.settings.token='fixture';
+    const a={id:'account',contest_id:'contest-v3',name:'한유민',cash:100000000,equity:100000000,return_pct:0,holdings:[]};
+    mocks.api.mockImplementation(async path=>{
+      if(path==='/sim/contests')return {
+        contests:[{id:'contest-v3',name:'시가 전용 시즌',status:'active',initial_cash:100000000,rules_version:'3'}],
+        accounts:[a],
+        rules:{version:'2',execution:'v2 장중 15분봉 규칙',cancellation:'취소 가능',fx:'환율 규칙',sizing:'정수 수량',performance:'배당 제외'},
+        rules_by_version:{
+          '2':{version:'2',execution:'v2 장중 15분봉 규칙',cancellation:'취소 가능',fx:'환율 규칙',sizing:'정수 수량',performance:'배당 제외'},
+          '3':{version:'3',execution:'v3 정규장 시가 전용 규칙',cancellation:'취소 가능',fx:'환율 규칙',sizing:'정수 수량',performance:'배당 제외'},
+        },
+      };
+      if(path.endsWith('/ranking'))return {accounts:[a]};
+      return {account:a,theses:[],orders:[],total:0,performance:{max_drawdown_pct:null,snapshots:[]}};
+    });
+    const target=start();await vi.waitFor(()=>expect(target.querySelector('details.rules')).toBeTruthy());
+    const rulesText=target.querySelector('details.rules').textContent;
+    expect(rulesText).toContain('v3 정규장 시가 전용 규칙');
+    expect(rulesText).not.toContain('v2 장중 15분봉 규칙');
+  });
 });

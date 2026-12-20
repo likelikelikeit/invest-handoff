@@ -45,6 +45,9 @@ export async function refreshFundamentals(env, secOrId, {
 } = {}) {
   const sec = typeof secOrId === "object" ? secOrId : await getSecurity(env, secOrId);
   if (!sec) throw new Error("종목을 찾지 못했습니다");
+  if (sec.type === "etf" || sec.asset_class === "etf") {
+    return { security_id: sec.id, financials: 0, estimates: 0, earnings: [], errors: [], dartProgress: null, skipped: true };
+  }
   const sources = [];
   if (sec.market === "US" && withMarketSource) sources.push(["yahoo", () => yahooFundamentals(env, sec.ysym, now, {
     listingCurrency: sec.currency,
@@ -105,6 +108,10 @@ export async function refreshFundamentals(env, secOrId, {
       errors.push(...(r.value.errors || []).map((e) => name + ": " + e));
     }
   });
+  // ETF는 기업 재무·실적 발표 대상이 아니므로 오류를 남기지 않고 건너뛴다.
+  if (yahooMetadata?.isEtf && !financials.length && !estimates.length && !earnings.length) {
+    return { security_id: sec.id, financials: 0, estimates: 0, earnings: [], errors: [], dartProgress: null, skipped: true };
+  }
   // DART 배치가 정상 응답했지만 해당 보고서가 없는 경우에도 커서는 전진해야 한다.
   if (!financials.length && !estimates.length && !earnings.length && !dartProgress) {
     throw new Error(errors[0] || "재무 데이터를 찾지 못했습니다");
@@ -165,6 +172,11 @@ async function rotate(env, now, m) {
   // 외부 서버에 버스트를 만들지 않게 순서대로
   while (state.cursor < all.length) {
     const sec = all[state.cursor];
+    if (sec.type === "etf" || sec.asset_class === "etf") {
+      attempted++;
+      state.cursor++;
+      continue;
+    }
     const hasDart = Boolean(dartInWorker(env) && sec.dart_corp_code);
     const withDart = hasDart && sec.id % 7 === dow;
     const reserve = sec.market === "US" ? SESSION_RESERVE : 0;
@@ -172,7 +184,7 @@ async function rotate(env, now, m) {
     if (fetchCost(sec, withDart, hasDart) + reserve > m.fetchLeft() || m.d1Left() < 10) break;
     try {
       const r = await refreshFundamentals(env, sec, { withDart, dartCount: DART_REPORTS, now });
-      updated++;
+      if (!r.skipped) updated++;
       errors.push(...r.errors.map((e) => sec.ysym + ": " + e));
     } catch (e) {
       errors.push(sec.ysym + ": " + String(e?.message || e));

@@ -129,7 +129,7 @@
       {/if}
     </section>
   {:else}<p class="empty small">계좌를 불러오는 중…</p>{/if}</div>
-  <details class="rules"><summary>대회 규칙</summary>{#if rules}{#each [rules.execution,rules.cancellation,rules.fx,rules.sizing] as rule}<p>{rule}</p>{/each}{/if}<p>리서치·과정·도구 활용 심사와 최종 직위 배정은 이 화면에서 자동 채점하지 않습니다.</p></details>
+  <details class="rules"><summary>대회 규칙</summary>{#if selectedRules}{#each [selectedRules.execution,selectedRules.cancellation,selectedRules.fx,selectedRules.sizing] as rule}<p>{rule}</p>{/each}{/if}<p>리서치·과정·도구 활용 심사와 최종 직위 배정은 이 화면에서 자동 채점하지 않습니다.</p></details>
 {/if}
 
 <Sheet bind:open={createOpen} title="대회 만들기">

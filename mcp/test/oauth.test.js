@@ -235,4 +235,20 @@ describe("/mcp 접근", () => {
       { Authorization: "Bearer " + tokens.access_token }))).json();
     expect(res.error.code).toBe(-32601);
   });
+
+  it("/sim/mcp 응답에도 CORS 헤더를 포함한다", async () => {
+    const res405 = await call("/sim/mcp", { method: "GET" });
+    expect(res405.status).toBe(405);
+    expect(res405.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    const res401 = await call("/sim/mcp", postJson({ jsonrpc: "2.0", id: 1, method: "ping" }));
+    expect(res401.status).toBe(401);
+    expect(res401.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  });
+
+  it("/authorize 오류 페이지는 HTML 특수문자를 이스케이프한다", async () => {
+    const res = await call("/authorize?client_id=%3Cscript%3Ealert(1)%3C/script%3E&redirect_uri=https://claude.ai/api/mcp/auth_callback&code_challenge=abc");
+    expect(res.status).toBe(400);
+    const body = await res.text();
+    expect(body).not.toContain("<script>");
+  });
 });

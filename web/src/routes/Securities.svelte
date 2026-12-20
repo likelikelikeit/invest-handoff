@@ -6,7 +6,7 @@
   import SecuritySearch from "../components/SecuritySearch.svelte";
   import { data, holdings, refreshQuotes } from "../lib/data.svelte.js";
   import { api } from "../lib/api.js";
-  import { ui } from "../lib/ui.svelte.js";
+  import { ui, toast } from "../lib/ui.svelte.js";
   import { assignColors, sectorColor } from "../lib/calc/colors.js";
   import { priceStr, won, pctSigned, tone, usd } from "../lib/format.js";
 
@@ -44,8 +44,12 @@
   }
 
   async function unwatch(w) {
-    await api("/watchlist/" + w.id, { method: "DELETE" });
-    loadWatch();
+    try {
+      await api("/watchlist/" + w.id, { method: "DELETE" });
+      loadWatch();
+    } catch (e) {
+      toast("실패: " + e.message);
+    }
   }
 
   function onpick(r) {

@@ -102,8 +102,8 @@ export async function listNotes(request, env, headers, _p, url) {
 
   const ids = results.map((r) => r.id);
   const { results: links } = await env.DB.prepare(
-    LINK_SELECT + "WHERE ns.note_id IN (" + ids.map((_, i) => "?" + (i + 1)).join(",") + ") ORDER BY s.name"
-  ).bind(...ids).all();
+    LINK_SELECT + "WHERE ns.note_id IN (SELECT value FROM json_each(?1)) ORDER BY s.name"
+  ).bind(JSON.stringify(ids)).all();
   return json({ ok: true, notes: results.map((r) => out(r, links)) }, 200, headers);
 }
 

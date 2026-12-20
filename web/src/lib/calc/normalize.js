@@ -30,7 +30,9 @@ export function normalize(row, fx) {
   const tick = String(row.tick || row.ticker || "").trim().toUpperCase();
   const name = String(row.name || "").trim();
   const isKR = /^[0-9]{6}$/.test(tick);
-  const rate = row.currency === "USD" && fx ? fx : 1;
+  const hasFx = Number.isFinite(fx) && fx > 0;
+  const rate = row.currency === "USD" && hasFx ? fx : 1;
+  const avgCcy = row.currency === "USD" && !hasFx ? "USD" : "KRW";
 
   let qty = num(row.qty);
   let avg = num(row.avgPrice != null ? row.avgPrice : row.avg);
@@ -57,11 +59,12 @@ export function normalize(row, fx) {
     sec: row.sec || "기타",
     price: price * rate,
     avg: avg * rate,
+    avgCcy,
     qty,
   };
 }
 
-/** normalize 결과 → 서버 POST /portfolio/merge 행. 평단은 원화 환산값이라 avg_ccy='KRW'. */
+/** normalize 결과 → 서버 POST /portfolio/merge 행. 환율이 없어 USD 원값으로 남은 경우 avg_ccy='USD'를 유지한다. */
 export function toMergeRow(n) {
   return {
     name: n.name,
@@ -72,7 +75,7 @@ export function toMergeRow(n) {
     sector: n.sec,
     qty: n.qty,
     avg_price: n.avg,
-    avg_ccy: "KRW",
+    avg_ccy: n.avgCcy || "KRW",
   };
 }
 

@@ -198,12 +198,12 @@ async function getViews(env, args) {
     where += "AND v.security_id = ?" + binds.length + " ";
   }
   if (latestOnly) {
-    where += "AND v.id = (SELECT v2.id FROM views v2 WHERE v2.security_id = v.security_id ORDER BY v2.created_at DESC, v2.id DESC LIMIT 1) ";
+    where += "AND v.id = (SELECT v2.id FROM views v2 WHERE v2.security_id = v.security_id ORDER BY julianday(v2.created_at) DESC, v2.id DESC LIMIT 1) ";
   }
   binds.push(limit);
   let { results } = await env.DB.prepare(
     "SELECT " + VIEW_COLS + " FROM views v JOIN securities s ON s.id = v.security_id " + where +
-    "ORDER BY v.created_at DESC, v.id DESC LIMIT ?" + binds.length
+    "ORDER BY julianday(v.created_at) DESC, v.id DESC LIMIT ?" + binds.length
   ).bind(...binds).all();
 
   // 적중률은 만기 평가 + 기간 중 목표 도달(조기 적중)로, MAE는 만기 평가된 것만으로 (SPEC §5.2.5)
@@ -259,7 +259,7 @@ async function getCompany(env, args) {
     ).bind(sec.id),
     env.DB.prepare(
       "SELECT " + VIEW_COLS + " FROM views v JOIN securities s ON s.id = v.security_id WHERE v.security_id = ?1 " +
-      "ORDER BY v.created_at DESC LIMIT 3"
+      "ORDER BY julianday(v.created_at) DESC, v.id DESC LIMIT 3"
     ).bind(sec.id),
     env.DB.prepare(
       "SELECT called_at, side, label, price_at, price_1w, price_1m, action, note FROM tech_calls " +
@@ -292,6 +292,7 @@ async function getCompany(env, args) {
   const bps = fin.results.find((f) => f.currency === sec.currency && f.bps != null)?.bps ?? null;
   const p = pos.results[0] || null;
   const valueKrw = p && price ? toKrw(p.qty * price.close, sec.currency, fx) : null;
+  const costKrw = p ? toKrw(p.qty * p.avg_price, p.avg_ccy || sec.currency, fx) : null;
 
   return {
     as_of: nowKst(),
@@ -315,7 +316,7 @@ async function getCompany(env, args) {
       ? {
           qty: p.qty, avg_price: p.avg_price, avg_price_ccy: p.avg_ccy || sec.currency,
           value_krw: round(valueKrw, 0), updated_at: p.updated_at,
-          return_pct: price ? pct(price.close / p.avg_price - 1) : null,
+          return_pct: costKrw > 0 && valueKrw != null ? pct(valueKrw / costKrw - 1) : null,
         }
       : null,
     ttm,
@@ -390,7 +391,7 @@ async function getMacro(env) {
   const byId = new Map(latest.results.map((r) => [r.series_id, r]));
   const yearAgo = new Map(year.results.map((r) => [r.series_id, r]));
   const dr = dots.results;
-  const LONG_RUN = "2099-01-01";
+  const LONG_RUN = "9999-12-31";
   return {
     as_of: nowKst(),
     series: defs.results.map((d) => {

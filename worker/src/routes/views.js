@@ -95,8 +95,8 @@ export async function listViews(request, env, headers, _p, url) {
 // GET /views/latest — 종목별 현재 의견(최신 행). 커버리지를 중단한 종목은 빼고 suspended로 따로 준다 (§5.2.9).
 export async function latestViews(request, env, headers) {
   const { results } = await env.DB.prepare(
-    SELECT + "WHERE v.id = (SELECT v2.id FROM views v2 WHERE v2.security_id = v.security_id ORDER BY v2.created_at DESC, v2.id DESC LIMIT 1) " +
-    "AND s.archived_at IS NULL ORDER BY v.created_at DESC"
+    SELECT + "WHERE v.id = (SELECT v2.id FROM views v2 WHERE v2.security_id = v.security_id ORDER BY julianday(v2.created_at) DESC, v2.id DESC LIMIT 1) " +
+    "AND s.archived_at IS NULL ORDER BY julianday(v.created_at) DESC, v.id DESC"
   ).all();
   const suspended = await currentSuspensions(env);
   const off = new Set(suspended.map((c) => c.security_id));

@@ -33,8 +33,12 @@
       if (r.count < 200) {
         // 새로 추가한 종목: 지금 5년치를 받는다 (Worker가 이 종목 하나만)
         state = "backfilling";
-        const b = await api("/prices/" + id + "/backfill", { method: "POST" });
-        if (b.ok) await fetchRows();
+        try {
+          const b = await api("/prices/" + id + "/backfill", { method: "POST" });
+          if (b.ok) await fetchRows();
+        } catch {
+          // 백필에 실패해도 이미 불러온 시세 행은 유지한다
+        }
       }
       state = rows.length ? "ok" : "empty";
     } catch (e) {

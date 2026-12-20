@@ -70,7 +70,7 @@ export function seed() {
   macro.run("FEDFUNDS", dayAgo(400), 5.0);
   macro.run("FEDFUNDS", dayAgo(1), 4.0);
   macro.run("FED_DOTS_202609", "2026-01-01", 3.6);
-  macro.run("FED_DOTS_202609", "2099-01-01", 3.0);
+  macro.run("FED_DOTS_202609", "9999-12-31", 3.0);
 
   // 판정 기록
   const rs = db.raw.prepare("INSERT INTO tech_rule_sets (created_at, config) VALUES (?, '{}') RETURNING id").get(at).id;
