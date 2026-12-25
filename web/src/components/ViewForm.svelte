@@ -5,6 +5,7 @@
   import Sheet from "./Sheet.svelte";
   import InfoTip from "./InfoTip.svelte";
   import SelectField from "./SelectField.svelte";
+  import DateField from "./DateField.svelte";
   import { api } from "../lib/api.js";
   import { ui, toast } from "../lib/ui.svelte.js";
   import { data, loadViews, nativePrice, refreshQuotes } from "../lib/data.svelte.js";
@@ -313,7 +314,7 @@
           <InfoTip label="과거 날짜로 기록" text="앱을 쓰기 전에 했던 판단을 넣을 때 씁니다. 그날 종가·그 시점 컨센서스·PER로 스냅샷을 복원하며, 성과 평가에도 같이 들어갑니다." />
         </label>
         {#if backdate}
-          <input type="date" bind:value={f.asOf} max={maxDate} aria-label="기록 날짜" />
+          <DateField bind:value={f.asOf} max={maxDate} ariaLabel="기록 날짜" />
           <em>그 종목의 시세가 있는 날짜만 됩니다.</em>
         {/if}
       </div>

@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import Sheet from "./Sheet.svelte";
   import InfoTip from "./InfoTip.svelte";
+  import DateField from "./DateField.svelte";
   import { api } from "../lib/api.js";
   import { ui, toast } from "../lib/ui.svelte.js";
   import { data } from "../lib/data.svelte.js";
@@ -191,7 +192,7 @@
           <span>과거 날짜로 기록</span>
           <InfoTip label="과거 날짜로 기록" text="예전에 가졌던 생각을 지금 적을 때 씁니다. 그 날짜로 기록되고 '사후 입력'으로 표시됩니다. 종합 의견은 채점하지 않으므로 날짜 제약은 없습니다." />
         </label>
-        {#if backdate}<input type="date" bind:value={f.asOf} max={maxDate} aria-label="기록 날짜" />{/if}
+        {#if backdate}<DateField bind:value={f.asOf} max={maxDate} ariaLabel="기록 날짜" />{/if}
       </div>
     {/if}
   </div>

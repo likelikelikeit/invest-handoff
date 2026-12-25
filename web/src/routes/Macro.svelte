@@ -3,6 +3,7 @@
   import PageHead from "../components/PageHead.svelte";
   import Gate from "../components/Gate.svelte";
   import MacroBlock from "../components/MacroBlock.svelte";
+  import MonthField from "../components/MonthField.svelte";
   import { api } from "../lib/api.js";
   import { toast } from "../lib/ui.svelte.js";
   import { stamp } from "../lib/format.js";
@@ -56,7 +57,7 @@
     <h2>점도표 중간값 입력</h2>
     <p class="note">Fed 점도표(SEP)는 3·6·9·12월 FOMC 뒤에 나옵니다. 연말 기준 중간값을 넣으면 그래프에 점선으로 이어집니다. 같은 달을 다시 넣으면 바뀝니다.</p>
     <div class="form">
-      <label class="wide"><span>점도표가 나온 FOMC 달</span><input type="month" bind:value={dots.sep} /></label>
+      <div class="fld wide"><span>점도표가 나온 FOMC 달</span><MonthField bind:value={dots.sep} ariaLabel="점도표 FOMC 달" /></div>
       <label><span>{y}년 말 (%)</span><input class="num" inputmode="decimal" bind:value={dots.m0} placeholder="3.625" /></label>
       <label><span>{y + 1}년 말 (%)</span><input class="num" inputmode="decimal" bind:value={dots.m1} /></label>
       <label><span>{y + 2}년 말 (%)</span><input class="num" inputmode="decimal" bind:value={dots.m2} /></label>
@@ -82,7 +83,7 @@
   .note{font-size:13px;color:var(--sub2);margin:4px 0 10px;word-break:keep-all}
   .form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
   .form .wide{grid-column:1/-1}
-  .form label{display:flex;flex-direction:column;gap:5px}
+  .form label,.form .fld{display:flex;flex-direction:column;gap:5px;min-width:0}
   .form span{font-size:12.5px;color:var(--sub)}
   .form input{min-height:44px;border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:8px 12px;font-size:16px}
   .form input:focus{outline:none;border-color:var(--accent)}
