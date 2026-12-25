@@ -11,4 +11,5 @@ cd "$(dirname "$0")/../.." || exit 1          # worker/
 rc=0
 /opt/homebrew/bin/node scripts/dart-sync.mjs "$@" || rc=1
 /opt/homebrew/bin/node scripts/sec-sync.mjs "$@" || rc=1
+/opt/homebrew/bin/node scripts/check-bars.mjs || rc=1   # 매시: 0으로 덮인 일봉 감시
 exit $rc

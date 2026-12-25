@@ -20,6 +20,7 @@ OpenDART는 Cloudflare 서버 요청을 오류 페이지로 돌려보낸다(302 
    launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.invest.dart-sync.plist 2>/dev/null || true
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.invest.dart-sync.plist
    ```
+   같은 작업이 매시 `check-bars.mjs`로 최근 14일 일봉에 0이 없는지도 본다(읽기만, 기록은 D1 meta `check:bars`, 그날 처음 보이면 한 번 알림).
 5. 확인: `launchctl list | grep invest`, `~/Library/Logs/invest-dart-sync.log`, 또는 D1 meta `cron:dart`. 실패하면 작업실 텔레그램 봇이 알린다.
 
 2026-10-22 설치됨(Agent Workshop 세션): 과거 이력 완료, LaunchAgent 등록·수동 실행 exit 0, 실패 알림 연결.
