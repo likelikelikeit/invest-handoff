@@ -3,7 +3,7 @@
 //   2) 새 주식 분할이 있으면 10년치를 다시 받고 보유 수량·평단·스냅샷·주당 재무·의견 목표가를 새 단위로 맞춘다 (lib/splits.js)
 // 분할 전 과거 시세와 수량이 그대로 남던 문제 때문에 넣었다 (2026-12-25).
 
-import { historyFull } from "../sources/yahoo.js";
+import { historyFull, splitHistory } from "../sources/yahoo.js";
 import { trackedSecurities, upsertPricesStmt } from "../lib/prices.js";
 import { applySplitStmts } from "../lib/splits.js";
 import { nowIso, todayKst } from "../lib/time.js";
@@ -51,6 +51,20 @@ async function rotate(env, now, m) {
   return report;
 }
 
+/** 과거 분할 이력을 한 번 채운다. 시세·보유는 이미 그 뒤의 단위라 기록만 하고 적용하지 않는다. */
+async function seedSplits(env, sec, now) {
+  const at = nowIso(now);
+  const all = await splitHistory(sec.ysym);
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO security_splits (security_id, date, numerator, denominator, detected_at, qty_adjusted) " +
+      "SELECT ?1, json_extract(value,'$.date'), json_extract(value,'$.numerator'), json_extract(value,'$.denominator'), ?3, 0 " +
+      "FROM json_each(?2) WHERE true ON CONFLICT(security_id, date) DO NOTHING"
+    ).bind(sec.id, JSON.stringify(all), at),
+    env.DB.prepare("UPDATE securities SET splits_seeded_at = ?2 WHERE id = ?1").bind(sec.id, at),
+  ]);
+}
+
 /** 한 종목: 3개월 대조, 새 분할이면 10년 다시 받기 + 단위 맞추기 */
 export async function reconcile(env, sec, now = new Date()) {
   const recent = await historyFull(sec.ysym, "3mo");
@@ -62,6 +76,8 @@ export async function reconcile(env, sec, now = new Date()) {
   }
   if (!fresh.length) {
     const r = await upsertPricesStmt(env, sec.id, recent.rows).run();
+    // 최근 석 달 분할을 다 적용한 뒤에 과거 이력을 채운다. 먼저 채우면 새 분할이 '이미 적용한 것'이 돼 버린다.
+    if (sec.market === "US" && sec.asset_class === "equity" && !sec.splits_seeded_at) await seedSplits(env, sec, now);
     return { written: r.meta.changes, splits: [] };
   }
   const split = fresh[0];

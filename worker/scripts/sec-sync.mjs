@@ -6,14 +6,16 @@
 //
 // SEC 정책상 User-Agent에 이름과 이메일이 필요하다. 저장소에 넣지 않고 환경변수 SEC_USER_AGENT로만 받는다.
 // 야후 행은 비어 있는 칸만 채우고, SEC 행은 정정 공시까지 새 값으로 고친다. 바뀐 게 없으면 쓰지 않는다.
-// 주당 값은 야후 분할 이력으로 '제출일 뒤의 분할'만큼 나눠 오늘 단위로 맞춘다. EBITDA·순차입금은 받지 않는다(야후 몫).
+// 주당 값은 DB의 분할 이력(security_splits, Worker의 시세 대조가 채운다)으로 '제출일 뒤의 분할'만큼 나눠 오늘 단위로 맞춘다.
+// 이 스크립트는 야후를 부르지 않는다(맥 미니에서 429). 분할 이력이 아직 없는 종목은 건너뛰고 다음에 받는다.
+// EBITDA·순차입금은 받지 않는다(야후 몫).
 // 해외 기업(20-F: TSM·NVO 등)과 ETF는 대상이 아니다. 실행 기록은 meta 'cron:sec'.
 
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { SEC_CONCEPTS, quartersFromConcepts, secFinancialRows, secUpsertStmt } from "../src/sources/sec.js";
+import { SPLITS_COL } from "../src/lib/fundamentals.js";
 import { dartSyncSlot } from "./lib-dart-schedule.mjs";
 import { d1, dry, reportStmt, runSql, sleep, sqlEnv, where } from "./lib-local.mjs";
 
@@ -30,17 +32,6 @@ if (!UA || !/@/.test(UA)) {
   console.error('SEC_USER_AGENT가 없습니다. ~/.invest-handoff.env에 SEC_USER_AGENT="이름 이메일" 줄을 넣어 주세요 (SEC 정책).');
   process.exit(1);
 }
-const YUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-
-// 야후 분할 이력 → [{date, ratio}]. 야후는 Node fetch를 거르므로 curl (backfill.mjs와 같은 이유).
-function yahooSplits(ysym) {
-  const body = execFileSync("curl", ["-s", "-f", "-m", "20", "-H", "User-Agent: " + YUA,
-    "https://query1.finance.yahoo.com/v8/finance/chart/" + encodeURIComponent(ysym) + "?range=max&interval=3mo&events=split"],
-    { encoding: "utf8", maxBuffer: 32 << 20 });
-  const ev = JSON.parse(body)?.chart?.result?.[0]?.events?.splits || {};
-  return Object.values(ev).map((x) => ({ date: new Date(x.date * 1000).toISOString().slice(0, 10), ratio: x.numerator / x.denominator }))
-    .filter((x) => x.ratio > 0 && x.ratio !== 1);
-}
 
 async function sec(url) {
   await sleep(150); // SEC 한도(초당 10회) 안쪽
@@ -53,7 +44,7 @@ async function sec(url) {
 const at = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19) + "+09:00";
 console.log("── sec-sync 시작 " + at + " ──");
 const secs = d1(
-  "SELECT s.id, s.ticker, s.ysym, s.currency FROM securities s WHERE s.archived_at IS NULL AND s.market = 'US' AND s.asset_class = 'equity' " +
+  "SELECT s.id, s.ticker, s.currency, s.splits_seeded_at, " + SPLITS_COL + " FROM securities s WHERE s.archived_at IS NULL AND s.market = 'US' AND s.asset_class = 'equity' " +
   "AND (s.id IN (SELECT security_id FROM positions) OR s.id IN (SELECT security_id FROM watchlist)) ORDER BY s.id"
 );
 const tickers = Object.values(await sec("https://www.sec.gov/files/company_tickers.json"));
@@ -62,13 +53,15 @@ console.log("미국 종목 " + secs.length + "개 (" + where + (dry ? ", 시험 
 const stmts = [];
 const errors = [];
 const skipped = [];
+const waiting = [];
 let done = 0;
 for (const s of secs) {
   const hit = tickers.find((t) => t.ticker === s.ticker);
   if (!hit) { skipped.push(s.ticker); continue; }
+  if (!s.splits_seeded_at) { waiting.push(s.ticker); continue; }
   const cik = String(hit.cik_str).padStart(10, "0");
   try {
-    const splits = yahooSplits(s.ysym);
+    const splits = JSON.parse(s.splits || "[]").map((x) => ({ date: x.date, ratio: x.numerator / x.denominator }));
     const byField = {};
     for (const [field, spec] of Object.entries(SEC_CONCEPTS)) {
       const responses = {};
@@ -88,12 +81,13 @@ for (const s of secs) {
   }
 }
 if (skipped.length) console.log("  대상 아님(20-F 해외 기업·ETF): " + skipped.join(", "));
+if (waiting.length) console.log("  분할 이력 대기(다음 실행 때 받음): " + waiting.join(", "));
 if (errors.length) console.log("  오류: " + errors.join(" / "));
 
-stmts.push(reportStmt("cron:sec", { at, stocks: secs.length, updated: done, skipped, errors }));
+stmts.push(reportStmt("cron:sec", { at, stocks: secs.length, updated: done, skipped, waiting, errors }));
 const wrote = runSql("sec-sync", stmts);
-if (!done) throw new Error("SEC 재무를 한 종목도 받지 못했습니다: " + (errors[0] || "대상 없음"));
-if (wrote && day && where === "--remote") {
+if (!done && errors.length) throw new Error("SEC 재무를 한 종목도 받지 못했습니다: " + errors[0]);
+if (wrote && done && day && where === "--remote") {
   mkdirSync(dirname(stateFile), { recursive: true });
   writeFileSync(stateFile, day + "\n");
 }

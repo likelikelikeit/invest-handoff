@@ -44,7 +44,7 @@ export function upsertPricesStmt(env, securityId, rows) {
 // light면 둘 다 빼고 종목 목록만 (장중 시세용).
 export async function trackedSecurities(env, { light = false } = {}) {
   const { results } = await env.DB.prepare(
-    "SELECT s.id, s.ysym, s.market, s.currency, s.asset_class" +
+    "SELECT s.id, s.ysym, s.market, s.currency, s.asset_class, s.splits_seeded_at" +
     (light ? " " : ", (SELECT COUNT(*) FROM (SELECT 1 FROM prices p WHERE p.security_id = s.id LIMIT " + BACKFILL_MIN_ROWS + ")) AS n, " +
       "(SELECT MAX(date) FROM prices p WHERE p.security_id = s.id) AS last ") +
     "FROM securities s WHERE s.archived_at IS NULL AND (s.asset_class IN ('index', 'fx', 'commodity') " +

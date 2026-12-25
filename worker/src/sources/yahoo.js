@@ -121,6 +121,13 @@ export async function history(symbol, range = "5d") {
   return (await historyFull(symbol, range)).rows;
 }
 
+/** 상장 이후 분할 이력 전체. 봉은 석 달 간격으로만 받아 가볍다. → [{date, numerator, denominator}] */
+export async function splitHistory(symbol) {
+  const data = await yahoo("/v8/finance/chart/" + encodeURIComponent(symbol) + "?interval=3mo&range=max&events=split");
+  if (!data?.chart?.result?.[0]) throw new Error(symbol + ": 분할 이력을 받지 못했습니다");
+  return parseSplits(data);
+}
+
 /** 일봉 이력 + 그 기간의 분할. → {rows, splits} */
 export async function historyFull(symbol, range = "5d") {
   const data = await yahoo("/v8/finance/chart/" + encodeURIComponent(symbol) +

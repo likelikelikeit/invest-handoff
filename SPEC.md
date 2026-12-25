@@ -82,7 +82,7 @@
 | Yahoo `/v1/finance/search?q=` | 종목 검색 | 없음 | 요청 시 | 이미 worker.js에 구현 |
 | 네이버페이 증권 모바일 내부 JSON | 국내 컨센서스(FnGuide), DART 부재 시 재무 폴백 | 없음 | 주 1회 | 비공식. M5a에서 `integration`, `finance/quarter`, `finance/annual` 확인 |
 | DART OpenAPI | 국내 공시, 분기 재무(XBRL) | 무료 API 키 | 주 1회 + 공시 매일 | 이력이 부족한 종목은 일일 크론이 하나씩 보강 |
-| SEC EDGAR XBRL `companyconcept` | 미국 상장사 분기 재무 이력(밴드용 TTM) | 없음. User-Agent에 연락처 필수 | 맥 미니 매일 1회(`scripts/sec-sync.mjs`) | 10-Q/10-K 제출사만(20-F 해외 기업·ETF 제외). 야후가 2026-12부터 분기 매출·EPS·주식 수를 거의 주지 않아 새 분기도 SEC가 채운다. EBITDA·순차입금은 받지 않음 |
+| SEC EDGAR XBRL `companyconcept` | 미국 상장사 분기 재무 이력(밴드용 TTM) | 없음. User-Agent에 연락처 필수 | 맥 미니 매일 1회(`scripts/sec-sync.mjs`) | 10-Q/10-K 제출사만(20-F 해외 기업·ETF 제외). 야후가 2026-12부터 분기 매출·EPS·주식 수를 거의 주지 않아 새 분기도 SEC가 채운다. EBITDA·순차입금은 받지 않음. 분할 보정은 DB의 `security_splits`로 한다(맥 미니에서 야후가 429라 Worker가 과거 분할까지 채워 둔다, `0025`) |
 | FRED | 미국 연방기금 목표범위, EFFR, 국채금리(2Y/10Y), CPI 등 | 무료 API 키 | 하루 1회 | |
 | 한국은행 ECOS | 한국 기준금리 | 무료 API 키 | 하루 1회 | |
 | Brandfetch Logo API `cdn.brandfetch.io/ticker/{SYM}/...?c={clientId}` | 종목 로고 | 무료 client ID (공개 가능) | `<img>` 핫링크만, 캐시 금지(약관) | 폴백: Parqet(ISIN) → 이니셜 레터마크 |

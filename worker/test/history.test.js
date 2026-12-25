@@ -46,11 +46,12 @@ describe("주당 재무의 분할 조정", () => {
 describe("시세 대조 순환", () => {
   const at = "2026-09-01T00:00:00+09:00";
   const bar = (date, close) => ({ date, open: close, high: close + 1, low: close - 1, close, volume: 5, adj_close: close });
-  let env, feed, calls, id;
+  let env, feed, calls, id, old;
 
   async function load() {
     vi.resetModules();
     vi.doMock("../src/sources/yahoo.js", () => ({
+      splitHistory: async (sym) => { calls.push(sym + ":splits"); return old[sym] || []; },
       historyFull: async (sym, range) => {
         calls.push(sym + ":" + range);
         if (feed[sym] instanceof Error) throw feed[sym];
@@ -65,6 +66,7 @@ describe("시세 대조 순환", () => {
   beforeEach(() => {
     env = { DB: makeDb() };
     calls = [];
+    old = {};
     const db = env.DB.raw;
     id = db.prepare("INSERT INTO securities (name,ticker,ysym,market,currency,created_at,updated_at) VALUES ('가짜분할','FAKE','FAKE','US','USD',?,?) RETURNING id").get(at, at).id;
     db.prepare("INSERT INTO positions VALUES (?, 1, 800000, 'KRW', 'manual', '2026-09-01T00:00:00+09:00')").run(id);
@@ -97,6 +99,20 @@ describe("시세 대조 순환", () => {
     check();
     expect((await reconcile(env, sec, new Date("2026-12-26T12:00:00Z"))).splits).toEqual([]);
     check(); // 다음 날 또 봐도 두 번 곱하지 않는다
+  });
+
+  it("과거 분할 이력은 최근 분할을 적용한 뒤에 한 번만 채우고, 보유에는 적용하지 않는다", async () => {
+    old.FAKE = [{ date: "2020-08-31", numerator: 5, denominator: 1 }, SPLIT];
+    const { reconcile } = await load();
+    const sec = () => ({ id, ysym: "FAKE", asset_class: "equity", market: "US", splits_seeded_at: one("SELECT splits_seeded_at s FROM securities WHERE id = ?").s });
+    await reconcile(env, sec());                       // 새 분할 적용
+    expect(sec().splits_seeded_at).toBeNull();
+    await reconcile(env, sec());                       // 이력 채우기
+    expect(sec().splits_seeded_at).toBeTruthy();
+    expect(env.DB.raw.prepare("SELECT date, qty_adjusted q FROM security_splits ORDER BY date").all()).toEqual([{ date: "2020-08-31", q: 0 }, { date: "2026-11-20", q: 1 }]);
+    expect(one("SELECT qty FROM positions WHERE security_id = ?").qty).toBe(8);
+    await reconcile(env, sec());
+    expect(calls.filter((c) => c.endsWith(":splits"))).toHaveLength(1);
   });
 
   it("의견은 목표가·당시 가격·산출 근거만 환산하고, 분할 뒤에 쓴 의견과 글은 그대로", async () => {
