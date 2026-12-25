@@ -60,10 +60,6 @@ export function upsertEstimatesStmt(env, securityId, rows) {
 }
 
 /**
- * 다음 실적일 교체: 같은 종목의 오늘 이후 야후 어닝일 중 새 날짜가 아닌 것은 지우고 새 날짜를 넣는다.
- * (발표일이 바뀌면 옛 날짜가 남지 않게. 지난 일정은 기록으로 둔다.) → 문 2개
- */
-/**
  * 다음 실적일 하나로 맞춘다: 같은 출처의 앞으로 일정 중 다른 날짜는 지우고 이 날짜를 넣는다.
  * confirmed: 1 확정 · 0 예상 · null 모름. detail은 근거(JSON, 선택).
  */
@@ -80,6 +76,13 @@ export function replaceEarningsStmts(env, securityId, date, createdAt, today, { 
       "AND date BETWEEN date(?3, '-20 days') AND date(?3, '+20 days')"
     ).bind(securityId, source, date));
   }
+  // KIND가 확정 일시를 주면 같은 발표(±3일)를 가리키는 다른 출처의 확정은 지운다
+  if (confirmed === 1 && source === "kind") {
+    stmts.push(env.DB.prepare(
+      "DELETE FROM events WHERE security_id = ?1 AND kind = 'earnings' AND source <> 'kind' AND confirmed = 1 " +
+      "AND date BETWEEN date(?2, '-3 days') AND date(?2, '+3 days')"
+    ).bind(securityId, date));
+  }
   stmts.push(upsertEarningsStmt(env, securityId, date, createdAt, { confirmed, source, detail, time }));
   return stmts;
 }
@@ -88,11 +91,15 @@ export function upsertEarningsStmt(env, securityId, date, createdAt, { confirmed
   const title = confirmed === 1 ? "실적 발표" : confirmed === 0 ? "실적 발표 (예상)" : "실적 발표 예정";
   // 바뀐 게 없으면 쓰지 않는다 (매일 도는 순환이 같은 날짜를 계속 넣는다).
   // 예상 날짜는, 다른 출처(KIND IR 일정 등)의 확정이 근처(±20일)에 있으면 넣지 않는다.
+  // 확정이라도 KIND 확정이 ±3일 안에 있으면 같은 발표라 넣지 않는다(발표 당일 DART 공시가 또 들어온다).
   return env.DB.prepare(
     "INSERT INTO events (date, time, kind, security_id, title, source, detail, created_at, confirmed) " +
     "SELECT ?1, ?8, 'earnings', ?2, ?3, ?4, ?5, ?6, ?7 WHERE NOT (?7 IS 0 AND EXISTS (SELECT 1 FROM events o " +
     "WHERE o.security_id = ?2 AND o.kind = 'earnings' AND o.source <> ?4 AND o.confirmed = 1 " +
     "AND o.date BETWEEN date(?1, '-20 days') AND date(?1, '+20 days'))) " +
+    "AND NOT (?7 IS 1 AND ?4 <> 'kind' AND EXISTS (SELECT 1 FROM events k " +
+    "WHERE k.security_id = ?2 AND k.kind = 'earnings' AND k.source = 'kind' AND k.confirmed = 1 " +
+    "AND k.date BETWEEN date(?1, '-3 days') AND date(?1, '+3 days'))) " +
     "ON CONFLICT(security_id, kind, date, source) DO UPDATE SET time = excluded.time, title = excluded.title, " +
     "confirmed = excluded.confirmed, detail = excluded.detail " +
     "WHERE events.time IS NOT excluded.time OR events.title IS NOT excluded.title OR events.confirmed IS NOT excluded.confirmed " +
@@ -100,11 +107,16 @@ export function upsertEarningsStmt(env, securityId, date, createdAt, { confirmed
   ).bind(date, securityId, title, source, detail ? JSON.stringify(detail) : null, createdAt, confirmed, time);
 }
 
+/** 종목의 분할 이력을 JSON으로 (securities s에 붙여 쓴다) */
+export const SPLITS_COL =
+  "(SELECT json_group_array(json_object('date', x.date, 'numerator', x.numerator, 'denominator', x.denominator)) " +
+  "FROM security_splits x WHERE x.security_id = s.id) AS splits";
+
 /** 재무 갱신 대상: 보유+관심 equity, 숨김 제외. */
 export async function trackedEquities(env) {
   const { results } = await env.DB.prepare(
     "SELECT s.id, s.name, s.ticker, s.ysym, s.market, s.currency, s.financial_currency, s.adr_ratio, " +
-    "s.financial_to_listing_rate, s.financial_rate_as_of, s.dart_corp_code " +
+    "s.financial_to_listing_rate, s.financial_rate_as_of, s.dart_corp_code, " + SPLITS_COL + " " +
     "FROM securities s WHERE s.archived_at IS NULL AND s.asset_class = 'equity' AND " +
     "(s.id IN (SELECT security_id FROM positions) OR s.id IN (SELECT security_id FROM watchlist)) ORDER BY s.id"
   ).all();

@@ -6,6 +6,7 @@
 //   국내 마감        UTC 07:00 이후 그날 처음 → runDaily('kr')   (KST 16:00)
 //   미국 마감        UTC 22:00 이후 그날 처음 → runDaily('us')   (KST 07:00)
 //   거시            UTC 23:30 이후 그날 처음 → runMisc           (KST 08:30)
+//   시세 대조        장이 닫힌 틱마다 8종목씩 → rotateHistory (하루 한 바퀴: 3개월 봉 대조, 주식 분할 감지·적용)
 //   재무 순환        장이 닫힌 틱마다 남은 예산만큼 → rotateFundamentals (하루 한 바퀴)
 //
 // "그날 처음"은 meta 'tick:done'에 UTC 날짜로 남긴다. 한 틱이 실패하거나 빠져도 다음 틱이 이어서 한다.
@@ -14,6 +15,7 @@
 import { runQuotes, runDaily } from "./daily.js";
 import { runMisc } from "./misc.js";
 import { rotateFundamentals } from "./weekly.js";
+import { rotateHistory } from "./history.js";
 import { meter } from "../lib/budget.js";
 import { nowIso } from "../lib/time.js";
 import { refreshSimulationPrices,settleSimulation,snapshotSimulation } from '../lib/simulation.js';
@@ -63,6 +65,8 @@ export async function runTick(env, now = new Date()) {
     if (plan.closeKr && await step("close:kr", () => runDaily(env, "kr", now, m))) done.kr = plan.date;
     if (plan.closeUs && await step("close:us", () => runDaily(env, "us", now, m))) done.us = plan.date;
     if (plan.misc && await step("misc", () => runMisc(env, now))) done.misc = plan.date;
+    // 시세 대조·분할 감지를 재무보다 먼저: 분할을 알아야 주당 재무를 새 단위로 맞춘다
+    if (plan.rotate && m.fetchLeft() > 8 && m.d1Left() > 16) await step("history", () => rotateHistory(env, now, m));
     // 개인 재무 순환은 기존 주기를 유지한다. 모의투자는 남은 예산에서만 실행한다.
     if (plan.rotate && m.fetchLeft() > 8 && m.d1Left() > 10) await step("fundamentals", () => rotateFundamentals(env, now, m));
     const simCandidate=plan.rotate && now.getUTCMinutes()%15===10 && !plan.closeKr && !plan.closeUs && !plan.misc;

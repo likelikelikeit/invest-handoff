@@ -7,7 +7,7 @@ import { yahooFundamentals } from "../sources/yahoo.js";
 import { naverFundamentals } from "../sources/naver.js";
 import { dartFundamentals, dartDisclosures, krEarningsFromDisclosures } from "../sources/dart.js";
 import { kindIrSchedule, krEarningsFromKind } from "../sources/kind.js";
-import { trackedEquities, upsertFinancialsStmt, upsertEstimatesStmt, replaceEarningsStmts } from "../lib/fundamentals.js";
+import { trackedEquities, upsertFinancialsStmt, upsertEstimatesStmt, replaceEarningsStmts, SPLITS_COL } from "../lib/fundamentals.js";
 import { nowIso, todayKst } from "../lib/time.js";
 import { meter } from "../lib/budget.js";
 import { dartInWorker } from "../lib/dart-gate.js";
@@ -32,9 +32,9 @@ export function fetchCost(sec, withDart, withDartList = false) {
 
 async function getSecurity(env, id) {
   return env.DB.prepare(
-    "SELECT id, name, ticker, ysym, market, currency, financial_currency, adr_ratio, " +
-    "financial_to_listing_rate, financial_rate_as_of, dart_corp_code " +
-    "FROM securities WHERE id = ?1 AND archived_at IS NULL"
+    "SELECT s.id, s.name, s.ticker, s.ysym, s.market, s.currency, s.financial_currency, s.adr_ratio, " +
+    "s.financial_to_listing_rate, s.financial_rate_as_of, s.dart_corp_code, " + SPLITS_COL + " " +
+    "FROM securities s WHERE s.id = ?1 AND s.archived_at IS NULL"
   ).bind(id).first();
 }
 
@@ -52,6 +52,7 @@ export async function refreshFundamentals(env, secOrId, {
   if (sec.market === "US" && withMarketSource) sources.push(["yahoo", () => yahooFundamentals(env, sec.ysym, now, {
     listingCurrency: sec.currency,
     adrRatio: sec.adr_ratio,
+    splits: JSON.parse(sec.splits || "[]"),
   })]);
   else if (sec.market === "KR") {
     if (withMarketSource) sources.push(["naver", () => naverFundamentals(sec.ticker, now)]);

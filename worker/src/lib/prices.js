@@ -1,8 +1,10 @@
 // 일봉 저장·보유 스냅샷. D1 무료 플랜은 호출 1번에 쿼리 50개(batch 안의 문장도 각각 셈)라
 // 종목 하나의 이력 전체를 JSON 파라미터 하나로 넘겨 json_each로 한 쿼리에 넣는다.
 
-const CHANGED = ["open", "high", "low", "close", "volume", "adj_close"]
-  .map((c) => "prices." + c + " IS NOT excluded." + c).join(" OR ");
+// 새 값이 비어 있으면(null) 있던 값을 지키고, 달라진 칸이 있을 때만 쓴다
+const BAR_COLS = ["open", "high", "low", "close", "volume", "adj_close"];
+const keep = (c) => "COALESCE(excluded." + c + ", prices." + c + ")";
+const CHANGED = BAR_COLS.map((c) => "prices." + c + " IS NOT " + keep(c)).join(" OR ");
 
 /**
  * 여러 종목의 오늘 봉을 한 문장으로 (장중 5분 크론). bars = [{security_id, date, open, high, low, close, volume}]
@@ -30,8 +32,7 @@ export function upsertPricesStmt(env, securityId, rows) {
     "SELECT ?1, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), " +
     "json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]') " +
     "FROM json_each(?2) WHERE true " +
-    "ON CONFLICT(security_id, date) DO UPDATE SET open = excluded.open, high = excluded.high, low = excluded.low, " +
-    "close = excluded.close, volume = excluded.volume, adj_close = excluded.adj_close " +
+    "ON CONFLICT(security_id, date) DO UPDATE SET " + BAR_COLS.map((c) => c + " = " + keep(c)).join(", ") + " " +
     // 같은 값이면 쓰지 않는다(D1 쓰기 한도). 5분 크론이 같은 봉을 계속 받아도 바뀐 것만 쓴다.
     "WHERE " + CHANGED
   ).bind(securityId, packed);

@@ -53,12 +53,12 @@ describe("일정·거시 (실제 SQLite)", () => {
     env.DB.raw.exec("INSERT INTO positions VALUES (5, 1, 1, 'KRW', 'manual', '" + at + "')");
   });
 
-  it("거시 시드: 시리즈 6개, 일정 30개, 0005를 다시 돌려도 중복 없음", () => {
+  it("거시 시드: 시리즈 6개, 일정 62개, 0005를 다시 돌려도 중복 없음", () => {
     expect(env.DB.raw.prepare("SELECT COUNT(*) n FROM macro_series").get().n).toBe(6);
-    expect(env.DB.raw.prepare("SELECT COUNT(*) n FROM events WHERE kind = 'macro'").get().n).toBe(30);
+    expect(env.DB.raw.prepare("SELECT COUNT(*) n FROM events WHERE kind = 'macro'").get().n).toBe(62);
     const sql = require("node:fs").readFileSync(new URL("../migrations/0005_macro_calendar.sql", import.meta.url), "utf8");
     env.DB.raw.exec(sql);
-    expect(env.DB.raw.prepare("SELECT COUNT(*) n FROM events WHERE kind = 'macro'").get().n).toBe(30);
+    expect(env.DB.raw.prepare("SELECT COUNT(*) n FROM events WHERE kind = 'macro'").get().n).toBe(62);
     const oct = env.DB.raw.prepare("SELECT date, time, title FROM events WHERE title LIKE 'FOMC%' AND date LIKE '2026-10%'").get();
     expect(oct).toEqual({ date: "2026-10-29", time: "03:00", title: "FOMC 금리 결정" }); // 10/28 14:00 EDT
   });

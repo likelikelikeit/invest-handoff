@@ -1,5 +1,7 @@
 // 야후 어댑터. 시세·검색 + M5a quoteSummary(crumb)·분기 재무.
 
+import { adjustFinancialsForSplits } from "../lib/splits.js";
+
 const YF = "https://query1.finance.yahoo.com";
 export const FX_SYMBOL = "KRW=X";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
@@ -45,21 +47,22 @@ export async function quote(symbol) {
 export function parseChart(data) {
   const r = data && data.chart && data.chart.result && data.chart.result[0];
   if (!r || !Array.isArray(r.timestamp)) return [];
-  const off = (r.meta && r.meta.gmtoffset) || 0;
+  const localDate = localDateFn(r.meta);
   const q = (r.indicators && r.indicators.quote && r.indicators.quote[0]) || {};
   const adj = (r.indicators && r.indicators.adjclose && r.indicators.adjclose[0] && r.indicators.adjclose[0].adjclose) || [];
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const pos = (v) => (num(v) > 0 ? v : null); // 가격 0은 '없음'이다
   const byDate = new Map();
   r.timestamp.forEach((ts, i) => {
-    const close = num(q.close && q.close[i]);
+    const close = pos(q.close && q.close[i]);
     if (close == null) return;
-    const date = new Date((ts + off) * 1000).toISOString().slice(0, 10);
+    const date = localDate(ts);
     // 같은 날짜가 두 번 오면(장중 마지막 봉) 뒤의 것이 이긴다
     byDate.set(date, {
       date,
-      open: num(q.open && q.open[i]),
-      high: num(q.high && q.high[i]),
-      low: num(q.low && q.low[i]),
+      open: pos(q.open && q.open[i]),
+      high: pos(q.high && q.high[i]),
+      low: pos(q.low && q.low[i]),
       close,
       volume: num(q.volume && q.volume[i]),
       adj_close: num(adj[i]),
@@ -68,13 +71,63 @@ export function parseChart(data) {
   return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
-/** 일봉 이력. range: '5d' | '1mo' | '1y' | '5y' | '10y' */
+/**
+ * 타임스탬프(초) → 거래소 현지 날짜. meta.gmtoffset은 '지금' 오프셋 하나뿐이라, 겨울에 받은 이력의 여름 봉은
+ * 한 시간 어긋난다. 현지 0시에 찍히는 선물·환율은 그 한 시간으로 날짜가 하루 밀린다. 그래서 시간대 이름으로 구한다.
+ * Intl은 느려서 30일 구간 양 끝 오프셋이 같으면 구간 전체에 쓴다(전환이 낀 구간만 하나씩).
+ */
+function localDateFn(meta) {
+  const fallback = (meta && meta.gmtoffset) || 0;
+  const day = (ts, off) => new Date((ts + off) * 1000).toISOString().slice(0, 10);
+  let fmt;
+  try {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: meta.exchangeTimezoneName, hourCycle: "h23",
+      year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+    });
+    if (!meta.exchangeTimezoneName) throw new Error("시간대 없음");
+  } catch {
+    return (ts) => day(ts, fallback);
+  }
+  const offsetAt = (ts) => {
+    const p = {};
+    for (const x of fmt.formatToParts(new Date(ts * 1000))) p[x.type] = Number(x.value);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - ts;
+  };
+  const BLOCK = 30 * 86400;
+  const edges = new Map();
+  const edge = (b) => {
+    if (!edges.has(b)) edges.set(b, offsetAt(b * BLOCK));
+    return edges.get(b);
+  };
+  return (ts) => {
+    const b = Math.floor(ts / BLOCK);
+    return day(ts, edge(b) === edge(b + 1) ? edge(b) : offsetAt(ts));
+  };
+}
+
+/** chart 응답의 분할·병합 → [{date, numerator, denominator}] (거래소 현지 날짜, 1:1은 뺀다) */
+export function parseSplits(data) {
+  const r = data?.chart?.result?.[0];
+  if (!r) return [];
+  const localDate = localDateFn(r.meta);
+  return Object.values(r.events?.splits || {})
+    .filter((s) => s.numerator > 0 && s.denominator > 0 && s.numerator !== s.denominator)
+    .map((s) => ({ date: localDate(s.date), numerator: s.numerator, denominator: s.denominator }));
+}
+
+/** 일봉 이력. range: '5d' | '1mo' | '3mo' | '1y' | '5y' | '10y' */
 export async function history(symbol, range = "5d") {
+  return (await historyFull(symbol, range)).rows;
+}
+
+/** 일봉 이력 + 그 기간의 분할. → {rows, splits} */
+export async function historyFull(symbol, range = "5d") {
   const data = await yahoo("/v8/finance/chart/" + encodeURIComponent(symbol) +
     "?interval=1d&range=" + range + "&includeAdjustedClose=true&events=div%2Csplit");
   const rows = parseChart(data);
   if (!rows.length) throw new Error(symbol + ": 일봉이 비어 있음");
-  return rows;
+  return { rows, splits: parseSplits(data) };
 }
 
 export async function search(q) {
@@ -165,7 +218,8 @@ export function parseQuoteRow(q) {
   const off = typeof q.gmtOffSetMilliseconds === "number" ? q.gmtOffSetMilliseconds : 0;
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   const date = t != null ? new Date(t * 1000 + off).toISOString().slice(0, 10) : null;
-  const open = num(q.regularMarketOpen);
+  const pos = (v) => (num(v) > 0 ? v : null);
+  const [open, high, low] = [pos(q.regularMarketOpen), pos(q.regularMarketDayHigh), pos(q.regularMarketDayLow)];
   return {
     symbol: q.symbol,
     price: q.regularMarketPrice,
@@ -174,9 +228,10 @@ export function parseQuoteRow(q) {
     exchange: q.fullExchangeName || q.exchange || null,
     marketState: q.marketState || null,
     time: t != null ? new Date(t * 1000).toISOString() : null,
-    // 그날(거래소 현지 날짜) 봉. 시가가 없으면 아직 거래 전이라 봉을 만들지 않는다.
-    bar: date && open != null ? {
-      date, open, high: num(q.regularMarketDayHigh), low: num(q.regularMarketDayLow),
+    // 그날(거래소 현지 날짜) 봉. 시가·고가·저가가 다 있어야 만든다. 개장 직후 야후는 체결 시각은 전날인 채로
+    // 시가·고가·저가·거래량만 0으로 비워 주는데, 그걸 쓰면 전날 봉이 0으로 덮인다(2026-10-22~12-23 국내 전 종목).
+    bar: date && open != null && high != null && low != null ? {
+      date, open, high, low,
       close: q.regularMarketPrice, volume: num(q.regularMarketVolume),
     } : null,
   };
@@ -235,7 +290,8 @@ export function parseYahooSummary(data, asOf) {
   // 야후가 '추정'이라고 표시한 날짜면 예상, 아니라고 하면 확정, 표시가 없으면 모름(null)
   const flag = ce?.isEarningsDateEstimate;
   const earningsConfirmed = flag === true ? 0 : flag === false ? 1 : null;
-  return { estimates: estimates.map((e) => ({ ...e, as_of: asOf, source: "yahoo" })), earningsDate, earningsConfirmed, financialCurrency, quoteType, isEtf };
+  const sharesNow = raw(x.defaultKeyStatistics?.sharesOutstanding);
+  return { estimates: estimates.map((e) => ({ ...e, as_of: asOf, source: "yahoo" })), earningsDate, earningsConfirmed, financialCurrency, quoteType, isEtf, sharesNow };
 }
 
 const SERIES_TYPES = [
@@ -421,7 +477,7 @@ export async function yahooEarningsDate(env, symbol, now = new Date()) {
 }
 
 /** 미국 종목의 분기 재무·컨센서스·실적일을 한 번에 가져온다. */
-export async function yahooFundamentals(env, symbol, now = new Date(), { listingCurrency = null, adrRatio = null } = {}) {
+export async function yahooFundamentals(env, symbol, now = new Date(), { listingCurrency = null, adrRatio = null, splits = [] } = {}) {
   const asOf = now.toISOString().slice(0, 10);
   // 5년을 요청하지만 야후는 최근 5개 분기만 준다. 과거 이력은 SEC(scripts/sec-history.mjs)가 채운다.
   const start = Math.floor(Date.UTC(now.getUTCFullYear() - 5, 0, 1) / 1000);
@@ -436,7 +492,7 @@ export async function yahooFundamentals(env, symbol, now = new Date(), { listing
   const fx = sourceCurrency && listingCurrency
     ? await yahooFinancialFxHistory(sourceCurrency, listingCurrency)
     : null;
-  const rawFinancials = parseYahooTimeSeries(series);
+  const rawFinancials = adjustFinancialsForSplits(parseYahooTimeSeries(series), splits, s.sharesNow);
   const financials = normalizeYahooFinancials(rawFinancials, {
     sourceCurrency, listingCurrency, adrRatio,
     endRateForDate: fx?.endRate || null,
