@@ -1,13 +1,15 @@
 // SEC EDGAR XBRL(companyconcept) → 분기 재무. 공식·무료·키 없음. 미국 상장사(10-Q/10-K 제출사)만.
 // 해외 기업(20-F: TSMC·노보 등)과 ETF는 대상이 아니다.
-// 응답이 커서 Worker(CPU 10ms)에서 부르지 않고 로컬 스크립트(scripts/sec-history.mjs)가 과거 이력을 한 번 채운다.
-// 최근 분기는 야후 주간 크론이 계속 채운다. SEC 정책상 User-Agent에 연락처가 필요하다(코드에 넣지 않는다).
+// 응답이 커서 Worker(CPU 10ms)에서 부르지 않고 맥 미니의 scripts/sec-sync.mjs가 매일 한 번 받는다. SEC 정책상 User-Agent에 연락처가 필요하다(코드에 넣지 않는다).
 
 export const SEC_CONCEPTS = {
   eps: { unit: "USD/shares", tags: ["EarningsPerShareDiluted", "EarningsPerShareBasic"] },
   revenue: { unit: "USD", tags: ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"] },
   net_income: { unit: "USD", tags: ["NetIncomeLoss"] },
   operating_income: { unit: "USD", tags: ["OperatingIncomeLoss"] },
+  // 가중평균이라 4분기는 '연간×4 − 세 분기'로 파생한다
+  shares_out: { unit: "shares", tags: ["WeightedAverageNumberOfDilutedSharesOutstanding"], average: true },
+  equity: { unit: "USD", tags: ["StockholdersEquity"], instant: true }, // 분기 말 잔액 → BPS 계산용
 };
 
 const DAY = 86400000;
@@ -38,7 +40,7 @@ export function splitFactor(filed, splits) {
  * 분기 = 기간 80~100일 사실. 같은 분기가 여러 번 나오면 가장 늦게 제출된 것(정정 반영).
  * 4분기는 보통 따로 없으므로 연간(350~380일) − 그 회계연도 안의 세 분기로 파생한다.
  */
-export function quarterlyFromFacts(facts, { splits = [], perShare = false } = {}) {
+export function quarterlyFromFacts(facts, { splits = [], perShare = false, average = false } = {}) {
   const latest = (list) => {
     const by = new Map();
     for (const f of list) {
@@ -49,7 +51,7 @@ export function quarterlyFromFacts(facts, { splits = [], perShare = false } = {}
     return [...by.values()];
   };
   const valid = (facts || []).filter((f) => f.start && f.end && Number.isFinite(f.val))
-    .map((f) => (perShare ? { ...f, val: f.val / splitFactor(f.filed, splits) } : f));
+    .map((f) => (perShare ? { ...f, val: f.val / splitFactor(f.filed, splits) } : average ? { ...f, val: f.val * splitFactor(f.filed, splits) } : f));
   const quarters = latest(valid.filter((f) => days(f) >= 80 && days(f) <= 100));
   const years = latest(valid.filter((f) => days(f) >= 350 && days(f) <= 380));
   const out = new Map();
@@ -61,7 +63,7 @@ export function quarterlyFromFacts(facts, { splits = [], perShare = false } = {}
     // 같은 분기가 시작일만 달리 두 번 있을 수 있어 월말 기준으로 하나씩만
     const uniq = new Map(inside.map((q) => [nearestMonthEnd(q.end), q.val]));
     if (uniq.size !== 3) continue;
-    out.set(key, fy.val - [...uniq.values()].reduce((s, v) => s + v, 0));
+    out.set(key, fy.val * (average ? 4 : 1) - [...uniq.values()].reduce((s, v) => s + v, 0));
   }
   return out;
 }
@@ -75,6 +77,53 @@ export function pickFacts(conceptResponses, spec) {
   return [];
 }
 
+/** 분기 말 잔액(자본 등) 사실 → { 월말: 값 }. 같은 날이 여러 번 나오면 가장 늦게 제출된 것. */
+export function instantsFromFacts(facts) {
+  const by = new Map();
+  for (const f of facts || []) {
+    if (f.start || !f.end || !Number.isFinite(f.val)) continue;
+    const old = by.get(f.end);
+    if (!old || String(f.filed) > String(old.filed)) by.set(f.end, f);
+  }
+  return new Map([...by.values()].map((f) => [nearestMonthEnd(f.end), f.val]));
+}
+
+/**
+ * 한 항목의 태그별 응답 → { 월말: 값 }. 회사가 중간에 태그를 바꾸면(매출이 흔하다) 앞 태그에 없는 분기를 뒤 태그로 채운다.
+ * EPS는 희석·기본을 섞지 않게, 데이터가 있는 첫 태그만 쓴다.
+ */
+export function quartersFromConcepts(responses, spec, splits = []) {
+  const perShare = spec.unit === "USD/shares";
+  const read = (facts) => (spec.instant ? instantsFromFacts(facts) : quarterlyFromFacts(facts, { splits, perShare, average: spec.average }));
+  const out = new Map();
+  for (const tag of spec.tags) {
+    const m = read(responses[tag]?.units?.[spec.unit]);
+    for (const [k, v] of m) if (!out.has(k)) out.set(k, v);
+    if (perShare && m.size) break;
+  }
+  return out;
+}
+
+/**
+ * SEC 행 저장 문장. 이미 야후 행이 있으면 빈 칸만 채우고(야후 값은 그대로), SEC 행이면 새 값으로 고친다.
+ * 달라진 게 없으면 쓰지 않는다. 매일 돌아도 D1 쓰기가 거의 없다.
+ */
+export function secUpsertStmt(env, securityId, currency, rows, at) {
+  const cols = ["revenue", "operating_income", "net_income", "eps", "bps", "shares_out"];
+  const merged = (c) => "CASE WHEN financials.source = 'sec' THEN COALESCE(excluded." + c + ", financials." + c + ") " +
+    "ELSE COALESCE(financials." + c + ", excluded." + c + ") END";
+  // 0.1% 안쪽 차이는 같은 값으로 본다 (분할 보정·BPS 나눗셈의 끝자리)
+  const differs = (c) => "(financials." + c + " IS NULL AND excluded." + c + " IS NOT NULL) OR (financials.source = 'sec' AND " +
+    "ABS(financials." + c + " - excluded." + c + ") > ABS(financials." + c + ") * 0.001)";
+  return env.DB.prepare(
+    "INSERT INTO financials (security_id, period_end, period_type, " + cols.join(", ") + ", source, fetched_at, currency, source_currency, adr_ratio, fx_rate, balance_fx_rate) " +
+    "SELECT ?1, json_extract(value,'$[0]'), 'Q', " + cols.map((_, i) => "json_extract(value,'$[" + (i + 1) + "]')").join(", ") + ", 'sec', ?3, ?4, ?4, 1, 1, 1 " +
+    "FROM json_each(?2) WHERE true ON CONFLICT(security_id, period_end, period_type) DO UPDATE SET " +
+    cols.map((c) => c + " = " + merged(c)).join(", ") + ", fetched_at = excluded.fetched_at " +
+    "WHERE financials.source IN ('sec', 'yahoo') AND financials.currency = excluded.currency AND (" + cols.map(differs).join(" OR ") + ")"
+  ).bind(securityId, JSON.stringify(rows.map((r) => [r.period_end, ...cols.map((c) => r[c] ?? null)])), at, currency);
+}
+
 /** 항목별 분기값을 financials 행으로 합친다. EPS가 있는 분기만. */
 export function secFinancialRows(byField) {
   const eps = byField.eps || new Map();
@@ -85,6 +134,9 @@ export function secFinancialRows(byField) {
       revenue: byField.revenue?.get(period_end) ?? null,
       net_income: byField.net_income?.get(period_end) ?? null,
       operating_income: byField.operating_income?.get(period_end) ?? null,
+      shares_out: byField.shares_out?.get(period_end) ?? null,
+      bps: byField.equity?.get(period_end) != null && byField.shares_out?.get(period_end) > 0
+        ? byField.equity.get(period_end) / byField.shares_out.get(period_end) : null,
     });
   }
   return rows;

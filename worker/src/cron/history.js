@@ -1,6 +1,6 @@
 // 시세 대조 순환 (SPEC §7.3). 5분 틱이 장이 닫힌 시간에 부른다. 종목마다 하루 한 번, 야후 일봉 이력 3개월을 다시 받아
 //   1) 저장된 봉과 다르면 고친다 (장중 묶음 시세의 빈 값·정산가 차이가 남지 않게)
-//   2) 새 주식 분할이 있으면 10년치를 다시 받고 보유 수량·평단·스냅샷·주당 재무를 새 단위로 맞춘다 (lib/splits.js)
+//   2) 새 주식 분할이 있으면 10년치를 다시 받고 보유 수량·평단·스냅샷·주당 재무·의견 목표가를 새 단위로 맞춘다 (lib/splits.js)
 // 분할 전 과거 시세와 수량이 그대로 남던 문제 때문에 넣었다 (2026-12-25).
 
 import { historyFull } from "../sources/yahoo.js";
@@ -31,7 +31,7 @@ async function rotate(env, now, m) {
 
   const all = await trackedSecurities(env, { light: true });
   let run = 0;
-  while (state.cursor < all.length && run < PER_TICK && m.fetchLeft() > 6 && m.d1Left() > 14) {
+  while (state.cursor < all.length && run < PER_TICK && m.fetchLeft() > 6 && m.d1Left() > 18) {
     const sec = all[state.cursor];
     try {
       const r = await reconcile(env, sec, now);
@@ -71,7 +71,7 @@ export async function reconcile(env, sec, now = new Date()) {
   ];
   const res = await env.DB.batch([
     upsertPricesStmt(env, sec.id, full.rows),
-    ...applySplitStmts(env, sec.id, split, position, nowIso(now)),
+    ...applySplitStmts(env, sec.id, split, position, nowIso(now), sec.market),
   ]);
   if (sec.market === "KR") throw new Error("분할 " + split.date + " 적용함. DART 주당 재무(EPS)는 옛 단위라 확인 필요");
   return { written: res[0].meta?.changes || 0, splits: [sec.ysym + " " + split.numerator + ":" + split.denominator + " (" + split.date + ")"] };

@@ -99,6 +99,24 @@ describe("시세 대조 순환", () => {
     check(); // 다음 날 또 봐도 두 번 곱하지 않는다
   });
 
+  it("의견은 목표가·당시 가격·산출 근거만 환산하고, 분할 뒤에 쓴 의견과 글은 그대로", async () => {
+    const add = env.DB.raw.prepare(
+      "INSERT INTO views (security_id, created_at, rating, rating_score, target_price, target_ccy, price_at, upside_pct, consensus_target_at, valuation, thesis) " +
+      "VALUES (?, ?, '매수', 3, ?, 'USD', ?, 0.25, ?, ?, '목표 1000달러')"
+    );
+    add.run(id, "2026-10-01T09:00:00+09:00", 1000, 800, 960, JSON.stringify({ metric: "per", value: 40, multiple: 25, implied_target: 1000 }));
+    add.run(id, "2026-11-20T21:00:00+09:00", 1000, 800, null, JSON.stringify({ metric: "ev_ebitda", value: 5e9, multiple: 20, shares: 1e8 })); // 개장 전
+    add.run(id, "2026-11-21T09:00:00+09:00", 120, 90, null, null);                                                                            // 분할 뒤
+    const { reconcile } = await load();
+    await reconcile(env, { id, ysym: "FAKE", asset_class: "equity", market: "US" });
+    const v = env.DB.raw.prepare("SELECT target_price t, price_at p, consensus_target_at c, upside_pct u, valuation val, split_factor f, thesis, edited_at e FROM views ORDER BY id").all();
+    expect(v[0]).toMatchObject({ t: 125, p: 100, c: 120, u: 0.25, f: 8, thesis: "목표 1000달러", e: null });
+    expect(JSON.parse(v[0].val)).toEqual({ metric: "per", value: 5, multiple: 25, implied_target: 125 });
+    expect(JSON.parse(v[1].val)).toEqual({ metric: "ev_ebitda", value: 5e9, multiple: 20, shares: 8e8 });
+    expect(v[1].f).toBe(8);
+    expect(v[2]).toMatchObject({ t: 120, p: 90, f: 1, val: null });
+  });
+
   it("사용자가 분할 뒤 수량을 이미 고쳤으면 보유는 그대로", async () => {
     env.DB.raw.prepare("UPDATE positions SET qty = 8, avg_price = 100000, updated_at = '2026-11-25T00:00:00+09:00' WHERE security_id = ?").run(id);
     const { reconcile } = await load();

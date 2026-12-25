@@ -479,7 +479,7 @@ export async function yahooEarningsDate(env, symbol, now = new Date()) {
 /** 미국 종목의 분기 재무·컨센서스·실적일을 한 번에 가져온다. */
 export async function yahooFundamentals(env, symbol, now = new Date(), { listingCurrency = null, adrRatio = null, splits = [] } = {}) {
   const asOf = now.toISOString().slice(0, 10);
-  // 5년을 요청하지만 야후는 최근 5개 분기만 준다. 과거 이력은 SEC(scripts/sec-history.mjs)가 채운다.
+  // 5년을 요청하지만 야후는 최근 5개 분기만 준다. 2026-12부터는 매출·EPS·주식 수도 거의 비어 와서, 과거 이력과 새 분기는 SEC(scripts/sec-sync.mjs)가 채운다.
   const start = Math.floor(Date.UTC(now.getUTCFullYear() - 5, 0, 1) / 1000);
   const end = Math.floor(now.getTime() / 1000) + 86400;
   const [summary, series] = await Promise.all([

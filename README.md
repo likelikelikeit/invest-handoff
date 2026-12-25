@@ -35,7 +35,7 @@ npx wrangler d1 execute invest --remote --file .seed/seed.sql
 ```bash
 cd worker
 node scripts/backfill.mjs          # 이력이 부족한 추적 종목만 5년치 (--local, --all, --range 10y)
-SEC_USER_AGENT="이름 이메일" node scripts/sec-history.mjs   # 미국 종목 분기 재무 이력(SEC, 분할 보정). 새 미국 종목을 추가한 뒤 한 번
+SEC_USER_AGENT="이름 이메일" node scripts/sec-sync.mjs   # 미국 종목 분기 재무(SEC, 분할 보정). 맥 미니가 매일 돌린다. 새 미국 종목을 추가한 뒤 바로 돌려도 된다
 ```
 
 크론은 5분 틱 하나(`*/5 * * * *`, `src/cron/tick.js`)다. 장중에는 5분마다 오늘 봉(야후 묶음 시세, 바뀐 값만 저장), 장 마감 뒤 하루 한 번 확정·보유 스냅샷·의견 평가, 매일 08:30 KST 거시(FRED·ECOS), 장이 닫힌 시간에는 재무·컨센서스·실적일을 하루 한 바퀴 순환한다(`FRED_API_KEY`, `ECOS_API_KEY`, `DART_API_KEY` 시크릿). 실행 기록은 meta `cron:quotes`·`cron:kr`·`cron:us`·`cron:fund`·`cron:misc`. 로컬 시험: `npx wrangler dev --test-scheduled` 후 `curl "http://127.0.0.1:8787/__scheduled?cron=*/5+*+*+*+*"`.

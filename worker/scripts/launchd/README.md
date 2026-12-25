@@ -9,6 +9,7 @@ OpenDART는 Cloudflare 서버 요청을 오류 페이지로 돌려보낸다(302 
    DART_API_KEY=...
    CLOUDFLARE_API_TOKEN=...      # Cloudflare 대시보드 → API 토큰 → D1 편집 권한만
    CLOUDFLARE_ACCOUNT_ID=...
+   SEC_USER_AGENT="이름 이메일"   # SEC 정책. 미국 분기 재무(sec-sync.mjs)에 쓴다
    ```
    `chmod 600 ~/.invest-handoff.env`
 3. 과거 이력 한 번: `cd worker && set -a && source ~/.invest-handoff.env && set +a && node scripts/dart-history.mjs`

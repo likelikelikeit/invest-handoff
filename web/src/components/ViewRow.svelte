@@ -82,6 +82,7 @@
       {/if}
       {#if v.thesis}<h4>핵심 논리</h4>{@render body(textBlocks(v.thesis))}{/if}
       {#if v.risks}<h4>리스크</h4>{@render body(textBlocks(v.risks))}{/if}
+      {#if v.split_factor && v.split_factor !== 1}<p class="split">주식 분할에 맞춰 환산 ({v.split_factor > 1 ? +v.split_factor.toFixed(4) + ":1" : "1:" + +(1 / v.split_factor).toFixed(4)})</p>{/if}
       {#if v.edited_at}<p class="edited">수정됨 · {stamp(v.edited_at)}</p>{/if}
 
       <div class="acts">
@@ -131,6 +132,7 @@
   .pts{padding-left:18px;font-size:14px;line-height:1.55}
   .para{font-size:14px;line-height:1.65;margin:0 0 10px;white-space:pre-wrap;word-break:keep-all}
   .para:last-child{margin-bottom:0}
+  .split{font-size:12px;color:var(--sub2);margin-top:8px}
   .edited{font-size:12px;color:var(--orange);margin-top:8px}
   .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
   .danger{color:var(--red)}

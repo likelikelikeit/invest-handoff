@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { nearestMonthEnd, quarterlyFromFacts, secFinancialRows, pickFacts, SEC_CONCEPTS, splitFactor } from "../src/sources/sec.js";
+import { nearestMonthEnd, quarterlyFromFacts, secFinancialRows, pickFacts, SEC_CONCEPTS, splitFactor, quartersFromConcepts, instantsFromFacts, secUpsertStmt } from "../src/sources/sec.js";
+import { makeDb } from "./d1shim.js";
 
 describe("nearestMonthEnd", () => {
   it("회계일을 가까운 월말로 (야후와 같은 키)", () => {
@@ -72,5 +73,35 @@ describe("secFinancialRows / pickFacts", () => {
   it("태그 중 데이터가 있는 첫 번째", () => {
     const resp = { Revenues: { units: { USD: [] } }, RevenueFromContractWithCustomerExcludingAssessedTax: { units: { USD: [f("a", "b", 1)] } } };
     expect(pickFacts(resp, SEC_CONCEPTS.revenue)).toHaveLength(1);
+  });
+});
+
+describe("매일 동기화용 SEC 항목", () => {
+  const Q = (n, val, filed) => f("2025-0" + (n * 3 - 2) + "-01", ["2025-03-31", "2025-06-30", "2025-09-30"][n - 1], val, filed);
+  it("매출 태그를 바꾼 회사는 뒤 태그로 이어 붙이고, EPS는 한 태그만 쓴다", () => {
+    const u = (unit, facts) => ({ units: { [unit]: facts } });
+    const rev = quartersFromConcepts({ Revenues: u("USD", [Q(1, 10)]), RevenueFromContractWithCustomerExcludingAssessedTax: u("USD", [Q(1, 9), Q(2, 20)]) }, SEC_CONCEPTS.revenue);
+    expect([...rev]).toEqual([["2025-03-31", 10], ["2025-06-30", 20]]);
+    const eps = quartersFromConcepts({ EarningsPerShareDiluted: u("USD/shares", [Q(1, 1)]), EarningsPerShareBasic: u("USD/shares", [Q(2, 9)]) }, SEC_CONCEPTS.eps);
+    expect([...eps]).toEqual([["2025-03-31", 1]]);
+  });
+  it("평균 주식 수의 4분기 파생과 분할 보정, 분기 말 자본", () => {
+    const facts = [Q(1, 100), Q(2, 100), Q(3, 104), f("2025-01-01", "2025-12-31", 102)];
+    expect(quarterlyFromFacts(facts, { average: true }).get("2025-12-31")).toBe(104);
+    expect(quarterlyFromFacts([Q(1, 100, "2025-05-01")], { average: true, splits: [{ date: "2025-06-01", ratio: 8 }] }).get("2025-03-31")).toBe(800);
+    expect([...instantsFromFacts([{ end: "2025-03-30", val: 5, filed: "2025-05-01" }, { end: "2025-03-30", val: 6, filed: "2025-08-01" }])]).toEqual([["2025-03-31", 6]]);
+  });
+  it("야후 행은 빈 칸만 채우고, 새 분기는 넣고, 같은 값이면 쓰지 않는다", async () => {
+    const env = { DB: makeDb() };
+    const ins = env.DB.raw.prepare("INSERT INTO financials (security_id, period_end, period_type, revenue, eps, net_debt, source, fetched_at, currency) VALUES (1, ?, 'Q', ?, ?, 7, 'yahoo', 'old', 'USD')");
+    ins.run("2025-03-31", 10, 1);
+    ins.run("2025-06-30", null, 2);
+    const row = (period_end, revenue, eps) => ({ period_end, revenue, eps, net_income: 3, operating_income: 4, shares_out: 5, bps: 6 });
+    const rows = [row("2025-03-31", 99, 99), row("2025-06-30", 20, 99), row("2025-09-30", 30, 3)];
+    await secUpsertStmt(env, 1, "USD", rows, "new").run();
+    const all = env.DB.raw.prepare("SELECT revenue r, eps e, net_debt d, bps b, source s FROM financials ORDER BY period_end").all();
+    expect(all).toEqual([{ r: 10, e: 1, d: 7, b: 6, s: "yahoo" }, { r: 20, e: 2, d: 7, b: 6, s: "yahoo" }, { r: 30, e: 3, d: null, b: 6, s: "sec" }]);
+    expect((await secUpsertStmt(env, 1, "USD", rows, "again").run()).meta.changes).toBe(0);
+    expect((await secUpsertStmt(env, 1, "USD", [row("2025-09-30", 31, 3)], "fix").run()).meta.changes).toBe(1); // 정정 공시
   });
 });
