@@ -121,6 +121,9 @@ describe("시세 대조 순환", () => {
     const { rotateHistory } = await load();
     const r = await rotateHistory(env, new Date("2026-12-25T12:00:00Z"));
     expect(r).toMatchObject({ done: true, cursor: 5, total: 5, errors: ["^KS11: 야후가 500 응답"] });
+    // 여러 틱에 나눠 돌면 기록 시각은 마지막 틱
+    env.DB.raw.prepare("UPDATE meta SET value = json_set(value, '$.done', json('false'), '$.cursor', 4) WHERE key = 'cron:hist'").run();
+    expect((await rotateHistory(env, new Date("2026-12-25T12:01:00Z"))).at).toBe("2026-12-25T21:01:00+09:00");
     const n = calls.length;
     await rotateHistory(env, new Date("2026-12-25T12:05:00Z"));
     expect(calls).toHaveLength(n);

@@ -44,7 +44,7 @@ async function rotate(env, now, m) {
     run++;
   }
   if (!run && state.cursor < all.length) return { ...state, done: false };
-  const report = { at: nowIso(now), ...state, total: all.length, done: state.cursor >= all.length, errors: state.errors.slice(-20) };
+  const report = { ...state, at: nowIso(now), total: all.length, done: state.cursor >= all.length, errors: state.errors.slice(-20) };
   await env.DB.prepare(
     "INSERT INTO meta (key, value, updated_at) VALUES ('cron:hist', ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
   ).bind(JSON.stringify(report), report.at).run();
