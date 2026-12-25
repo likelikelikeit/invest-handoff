@@ -10,7 +10,14 @@ export const SEC_CONCEPTS = {
   // 가중평균이라 4분기는 '연간×4 − 세 분기'로 파생한다
   shares_out: { unit: "shares", tags: ["WeightedAverageNumberOfDilutedSharesOutstanding"], average: true },
   equity: { unit: "USD", tags: ["StockholdersEquity"], instant: true }, // 분기 말 잔액 → BPS 계산용
+  // 지배주주 몫을 따로 안 올리는 회사용 (AVGO 순이익·자본, UNH 자본). secFinancialRows가 비지배지분을 보고 쓴다
+  profit_loss: { unit: "USD", tags: ["ProfitLoss"] },
+  equity_total: { unit: "USD", tags: ["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], instant: true },
+  minority: { unit: "USD", tags: ["MinorityInterest"], instant: true },
 };
+
+/** 정기보고서(10-K·10-Q와 그 정정)만 쓴다. 주총 자료(DEF 14A)는 같은 태그에 다른 정의의 값을 올린다(TSLA 순이익). */
+const periodic = (f) => !f.form || /^10-[KQ]/.test(f.form);
 
 const DAY = 86400000;
 const days = (f) => (Date.parse(f.end) - Date.parse(f.start)) / DAY;
@@ -50,7 +57,9 @@ export function quarterlyFromFacts(facts, { splits = [], perShare = false, avera
     }
     return [...by.values()];
   };
-  const valid = (facts || []).filter((f) => f.start && f.end && Number.isFinite(f.val))
+  const valid = (facts || []).filter((f) => periodic(f) && f.start && f.end && Number.isFinite(f.val))
+    // 주식 수를 천 주 단위로 잘못 올린 옛 보고서가 있다(NVDA 2009~2011). 희석 주식 100만 주 미만인 대상 종목은 없다
+    .map((f) => (average && f.val > 0 && f.val < 1e6 ? { ...f, val: f.val * 1000 } : f))
     .map((f) => (perShare ? { ...f, val: f.val / splitFactor(f.filed, splits) } : average ? { ...f, val: f.val * splitFactor(f.filed, splits) } : f));
   const quarters = latest(valid.filter((f) => days(f) >= 80 && days(f) <= 100));
   const years = latest(valid.filter((f) => days(f) >= 350 && days(f) <= 380));
@@ -81,7 +90,7 @@ export function pickFacts(conceptResponses, spec) {
 export function instantsFromFacts(facts) {
   const by = new Map();
   for (const f of facts || []) {
-    if (f.start || !f.end || !Number.isFinite(f.val)) continue;
+    if (!periodic(f) || f.start || !f.end || !Number.isFinite(f.val)) continue;
     const old = by.get(f.end);
     if (!old || String(f.filed) > String(old.filed)) by.set(f.end, f);
   }
@@ -124,19 +133,34 @@ export function secUpsertStmt(env, securityId, currency, rows, at) {
   ).bind(securityId, JSON.stringify(rows.map((r) => [r.period_end, ...cols.map((c) => r[c] ?? null)])), at, currency);
 }
 
-/** 항목별 분기값을 financials 행으로 합친다. EPS가 있는 분기만. */
+/** 그 분기 말의 비지배지분. 안 적힌 분기는 직전 값이 0이거나 적힌 적이 없으면 0, 있던 회사면 모름(null). */
+function minorityAt(minority, date) {
+  if (minority?.has(date)) return minority.get(date);
+  const before = [...(minority?.keys() || [])].filter((d) => d < date).sort().pop();
+  return !before || minority.get(before) === 0 ? 0 : null;
+}
+
+/** 항목별 분기값을 financials 행으로 합친다. EPS가 있는 분기만. 순이익·자본은 지배주주 몫. */
 export function secFinancialRows(byField) {
   const eps = byField.eps || new Map();
+  const netIncome = (d) => byField.net_income?.get(d) ?? (minorityAt(byField.minority, d) === 0 ? byField.profit_loss?.get(d) : null) ?? null;
+  const equity = (d) => {
+    const own = byField.equity?.get(d);
+    if (own != null) return own;
+    const total = byField.equity_total?.get(d);
+    const minority = minorityAt(byField.minority, d);
+    return total != null && minority != null ? total - minority : null;
+  };
   const rows = [];
   for (const [period_end, v] of [...eps.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     rows.push({
       period_end, period_type: "Q", source: "sec", eps: v,
       revenue: byField.revenue?.get(period_end) ?? null,
-      net_income: byField.net_income?.get(period_end) ?? null,
+      net_income: netIncome(period_end),
       operating_income: byField.operating_income?.get(period_end) ?? null,
       shares_out: byField.shares_out?.get(period_end) ?? null,
-      bps: byField.equity?.get(period_end) != null && byField.shares_out?.get(period_end) > 0
-        ? byField.equity.get(period_end) / byField.shares_out.get(period_end) : null,
+      bps: equity(period_end) != null && byField.shares_out?.get(period_end) > 0
+        ? equity(period_end) / byField.shares_out.get(period_end) : null,
     });
   }
   return rows;

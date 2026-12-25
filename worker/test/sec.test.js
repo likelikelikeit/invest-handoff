@@ -86,10 +86,28 @@ describe("매일 동기화용 SEC 항목", () => {
     expect([...eps]).toEqual([["2025-03-31", 1]]);
   });
   it("평균 주식 수의 4분기 파생과 분할 보정, 분기 말 자본", () => {
-    const facts = [Q(1, 100), Q(2, 100), Q(3, 104), f("2025-01-01", "2025-12-31", 102)];
-    expect(quarterlyFromFacts(facts, { average: true }).get("2025-12-31")).toBe(104);
-    expect(quarterlyFromFacts([Q(1, 100, "2025-05-01")], { average: true, splits: [{ date: "2025-06-01", ratio: 8 }] }).get("2025-03-31")).toBe(800);
+    const facts = [Q(1, 100e6), Q(2, 100e6), Q(3, 104e6), f("2025-01-01", "2025-12-31", 102e6)];
+    expect(quarterlyFromFacts(facts, { average: true }).get("2025-12-31")).toBe(104e6);
+    expect(quarterlyFromFacts([Q(1, 100e6, "2025-05-01")], { average: true, splits: [{ date: "2025-06-01", ratio: 8 }] }).get("2025-03-31")).toBe(800e6);
     expect([...instantsFromFacts([{ end: "2025-03-30", val: 5, filed: "2025-05-01" }, { end: "2025-03-30", val: 6, filed: "2025-08-01" }])]).toEqual([["2025-03-31", 6]]);
+  });
+  it("주총 자료(DEF 14A)가 늦게 제출돼도 정기보고서 값을 쓴다", () => {
+    const facts = [{ ...Q(1, 10, "2025-05-01"), form: "10-Q" }, { ...Q(1, 12, "2026-10-19"), form: "DEF 14A" }];
+    expect(quarterlyFromFacts(facts).get("2025-03-31")).toBe(10);
+    expect(quarterlyFromFacts([...facts, { ...Q(1, 11, "2025-08-01"), form: "10-Q/A" }]).get("2025-03-31")).toBe(11);
+  });
+  it("천 주 단위로 잘못 올린 주식 수를 바로잡는다", () => {
+    expect(quarterlyFromFacts([Q(1, 542307)], { average: true }).get("2025-03-31")).toBe(542307000);
+  });
+  it("지배주주 몫이 없으면 비지배지분을 빼서 자본을, 비지배지분이 없을 때만 전체 순이익을 쓴다", () => {
+    const d = "2025-03-31";
+    const m = (v) => new Map(v == null ? [] : [[d, v]]);
+    const row = (x) => secFinancialRows({ eps: m(1), shares_out: m(10), profit_loss: m(12), equity_total: m(110), ...x })[0];
+    expect(row({ minority: m(10) })).toMatchObject({ net_income: null, bps: 10 });
+    expect(row({})).toMatchObject({ net_income: 12, bps: 11 });
+    expect(row({ minority: new Map([["2024-12-31", 0]]) })).toMatchObject({ net_income: 12, bps: 11 });
+    expect(row({ minority: new Map([["2024-12-31", 5]]) })).toMatchObject({ net_income: null, bps: null }); // 있던 회사인데 이번 값 모름
+    expect(row({ net_income: m(9), equity: m(90), minority: m(10) })).toMatchObject({ net_income: 9, bps: 9 });
   });
   it("야후 행은 빈 칸만 채우고, 새 분기는 넣고, 같은 값이면 쓰지 않는다", async () => {
     const env = { DB: makeDb() };
