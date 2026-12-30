@@ -9,6 +9,10 @@ function dedupeFinancials(rows) {
   for (const row of rows) {
     const key = row.period_end + ":" + row.period_type;
     const old = byKey.get(key);
+    if (old && (old.currency ?? null) !== (row.currency ?? null)) {
+      if (row.currency != null) byKey.set(key, row);
+      continue;
+    }
     if (!old) {
       byKey.set(key, row);
       continue;
@@ -28,7 +32,10 @@ export function upsertFinancialsStmt(env, securityId, rows, fetchedAt) {
     r.ebitda, r.net_debt, r.shares_out, r.raw, r.source,
     r.currency ?? null, r.source_currency ?? null, r.adr_ratio ?? null, r.fx_rate ?? null, r.balance_fx_rate ?? null,
   ]));
-  const mergeCol = (col) => "CASE WHEN financials.source = 'dart' AND excluded.source <> 'dart' " +
+  const sameUnit = "(financials.currency IS excluded.currency AND " +
+    "(financials.currency IS NOT NULL OR financials.source_currency IS excluded.source_currency))";
+  const mergeCol = (col) => "CASE WHEN NOT " + sameUnit + " THEN excluded." + col +
+    " WHEN financials.source = 'dart' AND excluded.source <> 'dart' " +
     "THEN COALESCE(financials." + col + ", excluded." + col + ") " +
     "ELSE COALESCE(excluded." + col + ", financials." + col + ") END";
   return env.DB.prepare(
@@ -42,7 +49,8 @@ export function upsertFinancialsStmt(env, securityId, rows, fetchedAt) {
     ", raw = CASE WHEN financials.source = 'dart' AND excluded.source <> 'dart' THEN financials.raw ELSE excluded.raw END" +
     ", source = CASE WHEN financials.source = 'dart' AND excluded.source <> 'dart' THEN financials.source ELSE excluded.source END" +
     ", fetched_at = excluded.fetched_at, currency = excluded.currency, source_currency = excluded.source_currency" +
-    ", adr_ratio = excluded.adr_ratio, fx_rate = excluded.fx_rate, balance_fx_rate = excluded.balance_fx_rate"
+    ", adr_ratio = excluded.adr_ratio, fx_rate = excluded.fx_rate, balance_fx_rate = excluded.balance_fx_rate " +
+    "WHERE " + sameUnit + " OR (financials.currency IS NULL AND excluded.currency IS NOT NULL)"
   ).bind(securityId, packed, fetchedAt);
 }
 
@@ -54,8 +62,8 @@ export function upsertEstimatesStmt(env, securityId, rows) {
     "INSERT INTO estimates (security_id, source, as_of, fiscal_year, eps, revenue, target_price, rating_mean, n_analysts, raw) " +
     "SELECT ?1, json_extract(value,'$[0]'), json_extract(value,'$[1]'), json_extract(value,'$[2]'), json_extract(value,'$[3]'), " +
     "json_extract(value,'$[4]'), json_extract(value,'$[5]'), json_extract(value,'$[6]'), json_extract(value,'$[7]'), json_extract(value,'$[8]') " +
-    "FROM json_each(?2) WHERE true ON CONFLICT DO UPDATE SET eps = excluded.eps, revenue = excluded.revenue, " +
-    "target_price = excluded.target_price, rating_mean = excluded.rating_mean, n_analysts = excluded.n_analysts, raw = excluded.raw"
+    "FROM json_each(?2) WHERE true ON CONFLICT DO UPDATE SET eps = COALESCE(excluded.eps, estimates.eps), revenue = COALESCE(excluded.revenue, estimates.revenue), " +
+    "target_price = COALESCE(excluded.target_price, estimates.target_price), rating_mean = COALESCE(excluded.rating_mean, estimates.rating_mean), n_analysts = COALESCE(excluded.n_analysts, estimates.n_analysts), raw = COALESCE(excluded.raw, estimates.raw)"
   ).bind(securityId, packed);
 }
 

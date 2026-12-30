@@ -45,7 +45,7 @@ export async function currentSuspensions(env) {
  * 중단 한 건을 넣는다. 가격 스냅샷과 시각은 밖에서 준다
  * (앱: 지금 시세, MCP 초안: 제출 시점에 얼린 종가와 그 시각).
  */
-export async function suspendCoverage(env, { securityId, createdAt, reasons, memo, snapshot }) {
+export async function suspendCoverage(env, { approve, securityId, createdAt, reasons, memo, snapshot }) {
   const view = await env.DB.prepare(
     "SELECT * FROM views WHERE security_id = ?1 ORDER BY julianday(created_at) DESC, id DESC LIMIT 1"
   ).bind(securityId).first();
@@ -62,6 +62,7 @@ export async function suspendCoverage(env, { securityId, createdAt, reasons, mem
 
   // 결과가 아직 안 난 의견만 철회한다. 중단일까지 목표가에 닿았으면 적중으로 확정하고 철회하지 않는다.
   const asOf = todayKst(new Date(createdAt));
+  const updates = [];
   let withdraw = !view.evaluated_at && view.hit !== 1 && !view.withdrawn_at && horizonEnd(view.created_at, view.horizon_months) > asOf;
   if (withdraw) {
     const up = view.target_price >= view.price_at;
@@ -70,21 +71,25 @@ export async function suspendCoverage(env, { securityId, createdAt, reasons, mem
       (up ? "high >= ?4" : "low <= ?4")
     ).bind(securityId, view.created_at.slice(0, 10), asOf, view.target_price).first();
     if (touched?.d) {
-      await env.DB.prepare("UPDATE views SET hit = 1, hit_date = ?1 WHERE id = ?2").bind(touched.d, view.id).run();
+      updates.push(env.DB.prepare("UPDATE views SET hit = 1, hit_date = ?1 WHERE id = ?2").bind(touched.d, view.id));
       withdraw = false;
     }
   }
   if (withdraw) {
-    await env.DB.prepare("UPDATE views SET withdrawn_at = ?1 WHERE id = ?2").bind(createdAt, view.id).run();
+    updates.push(env.DB.prepare("UPDATE views SET withdrawn_at = ?1 WHERE id = ?2").bind(createdAt, view.id));
   }
 
-  const row = await env.DB.prepare(
+  const insert = env.DB.prepare(
     "INSERT INTO coverage_suspensions (security_id, created_at, reasons, memo, view_id, price_at, price_at_source) " +
     "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id"
   ).bind(
     securityId, createdAt, reasons.length ? JSON.stringify(reasons) : null, memo,
     withdraw ? view.id : null, snapshot?.price ?? null, snapshot?.source ?? null
-  ).first();
+  );
+  const writes = [insert];
+  if (approve) writes.push(approve("suspension_id"));
+  const result = (await env.DB.batch([...updates, ...writes]))[updates.length];
+  const row = result.results[0];
   return out(await env.DB.prepare(SELECT + "WHERE c.id = ?1").bind(row.id).first());
 }
 
@@ -113,7 +118,9 @@ export async function createSuspension(request, env, headers) {
 export async function deleteSuspension(request, env, headers, p) {
   const c = await env.DB.prepare("SELECT * FROM coverage_suspensions WHERE id = ?1").bind(p.id).first();
   if (!c) throw new HttpError(404, "중단 기록 " + p.id + "이(가) 없습니다");
-  if (c.view_id) await env.DB.prepare("UPDATE views SET withdrawn_at = NULL WHERE id = ?1").bind(c.view_id).run();
-  await env.DB.prepare("DELETE FROM coverage_suspensions WHERE id = ?1").bind(p.id).run();
+  const updates = [];
+  if (c.view_id) updates.push(env.DB.prepare("UPDATE views SET withdrawn_at = NULL WHERE id = ?1").bind(c.view_id));
+  updates.push(env.DB.prepare("DELETE FROM coverage_suspensions WHERE id = ?1").bind(p.id));
+  await env.DB.batch(updates);
   return json({ ok: true }, 200, headers);
 }

@@ -20,7 +20,7 @@ export async function quote(symbol) {
   const data = await yahoo("/v8/finance/chart/" + encodeURIComponent(symbol) + "?interval=1d&range=1d");
   const r = data && data.chart && data.chart.result && data.chart.result[0];
   const meta = r && r.meta;
-  if (!meta || typeof meta.regularMarketPrice !== "number") {
+  if (!meta || !Number.isFinite(meta.regularMarketPrice) || meta.regularMarketPrice <= 0) {
     throw new Error(symbol + ": 시세를 못 찾음 (심볼 확인 필요)");
   }
   const prev = typeof meta.chartPreviousClose === "number" ? meta.chartPreviousClose
@@ -54,6 +54,7 @@ export function parseChart(data) {
   const pos = (v) => (num(v) > 0 ? v : null); // 가격 0은 '없음'이다
   const byDate = new Map();
   r.timestamp.forEach((ts, i) => {
+    if (!Number.isFinite(ts)) return;
     const close = pos(q.close && q.close[i]);
     if (close == null) return;
     const date = localDate(ts);
@@ -220,7 +221,7 @@ export const QUOTE_BATCH = 50;
 
 /** v7 quote 응답 한 줄 → 앱 시세 모양 + 오늘 봉. 거래가 없으면(장 전) bar는 null. 순수 함수. */
 export function parseQuoteRow(q) {
-  if (!q || typeof q.regularMarketPrice !== "number") return null;
+  if (!q || !Number.isFinite(q.regularMarketPrice) || q.regularMarketPrice <= 0) return null;
   const t = typeof q.regularMarketTime === "number" ? q.regularMarketTime : null;
   const off = typeof q.gmtOffSetMilliseconds === "number" ? q.gmtOffSetMilliseconds : 0;
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -282,7 +283,7 @@ export function parseYahooSummary(data, asOf) {
     if (t.period !== "0y" && t.period !== "+1y") continue;
     const end = String(t.endDate || "");
     const fy = Number(end.slice(0, 4));
-    if (!Number.isInteger(fy)) continue;
+    if (!/^[0-9]{4}/.test(end) || fy <= 0) continue;
     estimates.push({
       fiscal_year: fy,
       eps: raw(t.earningsEstimate?.avg), revenue: raw(t.revenueEstimate?.avg),
@@ -354,8 +355,8 @@ export function normalizeYahooFinancials(rows, {
   const crossCurrency = Boolean(source && listing && source !== listing);
   return rows.map((row) => {
     const ratio = Number(adrRatio) > 0 ? Number(adrRatio) : null;
-    const endRate = crossCurrency && typeof endRateForDate === "function" ? endRateForDate(row.period_end) : 1;
-    const incomeRate = crossCurrency && typeof incomeRateForDate === "function" ? incomeRateForDate(row.period_end) : 1;
+    const endRate = crossCurrency ? endRateForDate?.(row.period_end) : 1;
+    const incomeRate = crossCurrency ? incomeRateForDate?.(row.period_end) : 1;
     // ADR 비율은 Yahoo가 돌려준 주당·주식 수의 단위를 검증하는 메타데이터다.
     // 생산 TSM 데이터는 이미 ADR-equivalent 단위이므로 산술에는 다시 적용하지 않는다.
     const ready = Boolean(source && listing && (!crossCurrency || (ratio && endRate && incomeRate)));
@@ -484,18 +485,24 @@ export async function yahooEarningsDate(env, symbol, now = new Date()) {
 }
 
 /** 미국 종목의 분기 재무·컨센서스·실적일을 한 번에 가져온다. */
-export async function yahooFundamentals(env, symbol, now = new Date(), { listingCurrency = null, adrRatio = null, splits = [] } = {}) {
+export async function yahooFundamentals(env, symbol, now = new Date(), { listingCurrency = null, knownFinancialCurrency = null, adrRatio = null, splits = [] } = {}) {
   const asOf = now.toISOString().slice(0, 10);
   // 5년을 요청하지만 야후는 최근 5개 분기만 준다. 2026-12부터는 매출·EPS·주식 수도 거의 비어 와서, 과거 이력과 새 분기는 SEC(scripts/sec-sync.mjs)가 채운다.
   const start = Math.floor(Date.UTC(now.getUTCFullYear() - 5, 0, 1) / 1000);
   const end = Math.floor(now.getTime() / 1000) + 86400;
-  const [summary, series] = await Promise.all([
+  const responses = await Promise.allSettled([
     yahooAuthed(env, "/v10/finance/quoteSummary/" + encodeURIComponent(symbol) + "?modules=" + SUMMARY_MODULES),
     yahooAuthed(env, "/ws/fundamentals-timeseries/v1/finance/timeseries/" + encodeURIComponent(symbol) +
       "?symbol=" + encodeURIComponent(symbol) + "&type=" + SERIES_TYPES.join(",") + "&period1=" + start + "&period2=" + end),
   ]);
+  const errors = [];
+  const [summary, series] = responses.map(r => {
+    if (r.status === "fulfilled") return r.value;
+    errors.push(String(r.reason?.message || r.reason));
+    return null;
+  });
   const s = parseYahooSummary(summary, asOf);
-  const sourceCurrency = s.financialCurrency || listingCurrency;
+  const sourceCurrency = s.financialCurrency || knownFinancialCurrency || (summary?.quoteSummary?.result?.length ? listingCurrency : null);
   const fx = sourceCurrency && listingCurrency
     ? await yahooFinancialFxHistory(sourceCurrency, listingCurrency)
     : null;
@@ -508,7 +515,6 @@ export async function yahooFundamentals(env, symbol, now = new Date(), { listing
   const estimates = normalizeYahooEstimates(s.estimates, rawFinancials, financials, {
     sourceCurrency, listingCurrency, latestRate: fx?.latestRate ?? null,
   });
-  const errors = [];
   if (sourceCurrency && listingCurrency && sourceCurrency !== listingCurrency && !(Number(adrRatio) > 0)) {
     errors.push("ADR 원주 비율이 없어 재무 단위를 확인하지 못했습니다");
   }

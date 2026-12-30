@@ -4,17 +4,18 @@
 // state 모양: {holdings, removed, deposit}
 //   deposit = 시작 현금(실제 현금 원화 환산 + 추가 납입금). 매매로 변하지 않는다.
 
-/** D1 보유 + 시세 → holding. 시세가 없으면 평단으로 두고 stale 표시. */
+/** D1 보유 + 시세 → holding. 시세가 없으면 평단으로 두고 stale 표시. 환율이 없어 원화 금액을 모르면 missingFx. */
 export function holdingFromPosition(p, quote, fx) {
   const s = p.security;
-  const toKrw = (v, ccy) => (ccy === "USD" ? (fx ? v * fx : null) : v);
+  const toKrw = (v, ccy) => (ccy === "USD" ? (fx > 0 ? v * fx : null) : v);
   const avg = toKrw(p.avg_price, p.avg_ccy);
   let price = null;
   let priceNative = null;
   if (quote && typeof quote.price === "number") {
     priceNative = quote.price;
-    price = toKrw(quote.price, quote.currency === "KRW" ? "KRW" : "USD");
+    price = toKrw(quote.price, quote.currency || s.currency);
   }
+  const noFx = priceNative > 0 && price == null; // 시세는 있는데 원화로 바꾸지 못했다
   const stale = !(price > 0);
   if (stale) price = avg || 0;
   return {
@@ -37,6 +38,7 @@ export function holdingFromPosition(p, quote, fx) {
     baseAvg: avg || 0,
     realized: 0,
     stale,
+    missingFx: avg == null || noFx,
   };
 }
 
@@ -44,10 +46,10 @@ export function holdingFromPosition(p, quote, fx) {
 export function cashParts(cashRows, fx) {
   const parts = [];
   for (const r of cashRows || []) {
-    const krw = r.currency === "USD" ? (fx ? r.amount * fx : 0) : r.amount;
-    if (krw > 0.5) parts.push({ currency: r.currency, amount: r.amount, krw });
+    const krw = r.currency === "USD" ? (fx > 0 ? r.amount * fx : null) : r.amount;
+    if (r.amount > 0) parts.push({ currency: r.currency, amount: r.amount, krw });
   }
-  return { parts, total: parts.reduce((a, b) => a + b.krw, 0) };
+  return { parts, total: parts.some(p => p.krw == null) ? null : parts.reduce((a, b) => a + b.krw, 0) };
 }
 
 export function computed(state) {

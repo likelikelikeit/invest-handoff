@@ -72,7 +72,18 @@ export function quarterlyFromFacts(facts, { splits = [], perShare = false, avera
     // 같은 분기가 시작일만 달리 두 번 있을 수 있어 월말 기준으로 하나씩만
     const uniq = new Map(inside.map((q) => [nearestMonthEnd(q.end), q.val]));
     if (uniq.size !== 3) continue;
-    out.set(key, fy.val * (average ? 4 : 1) - [...uniq.values()].reduce((s, v) => s + v, 0));
+    // 주 단위 결산은 53번째 주가 어느 분기에 들었는지 실제 기간으로 계산한다.
+    const duration = days(fy) + 1;
+    if (average && duration % 7 === 0) {
+      const periods = [...new Map(inside.map(q => [nearestMonthEnd(q.end), q])).values()];
+      const remaining = duration - periods.reduce((n, q) => n + days(q) + 1, 0);
+      if (remaining >= 80 && remaining <= 101) {
+        const used = periods.reduce((n, q) => n + q.val * (days(q) + 1), 0);
+        out.set(key, (fy.val * duration - used) / remaining);
+      }
+    } else {
+      out.set(key, fy.val * (average ? 4 : 1) - [...uniq.values()].reduce((s, v) => s + v, 0));
+    }
   }
   return out;
 }

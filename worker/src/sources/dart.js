@@ -11,6 +11,7 @@ const REPORTS = [
 function amount(v) {
   if (v == null || v === "" || v === "-") return null;
   const s = String(v).replace(/,/g, "").trim();
+  if (!s) return null;
   const paren = /^\((.*)\)$/.exec(s);
   const n = Number(paren ? "-" + paren[1] : s);
   return Number.isFinite(n) ? n : null;
@@ -51,7 +52,8 @@ export function parseDartStatement(data, year, report) {
   if (data && data.status && data.status !== "000" && data.status !== "013") {
     throw new Error("DART " + data.status + ": " + (data.message || "응답 오류"));
   }
-  if (!data || data.status === "013" || !Array.isArray(data.list)) return null;
+  if (data?.status === "013") return null;
+  if (!Array.isArray(data?.list)) throw new Error("DART 재무 목록이 없어요");
   const list = data.list.filter((x) => x.fs_div === "CFS" || !data.list.some((y) => y.fs_div === "CFS"));
   const rev = account(list, ["ifrs-full_Revenue"], ["매출액", "영업수익", "수익(매출액)"]);
   const op = account(list, ["dart_OperatingIncomeLoss", "ifrs-full_ProfitLossFromOperatingActivities"], ["영업이익"]);
@@ -60,7 +62,7 @@ export function parseDartStatement(data, year, report) {
   const equity = account(list, ["ifrs-full_Equity"], ["자본총계"]);
   const debt = account(list, ["ifrs-full_Borrowings", "ifrs-full_CurrentBorrowings", "ifrs-full_NoncurrentBorrowings"], ["차입금"]);
   const cash = account(list, ["ifrs-full_CashAndCashEquivalents"], ["현금및현금성자산"]);
-  const take = (x) => amount(x?.thstrm_amount ?? x?.thstrm_add_amount);
+  const take = (x) => amount(x?.thstrm_amount) ?? (report.type === "FY" || report.month === 3 ? amount(x?.thstrm_add_amount) : null);
   const revenue = take(rev);
   const operating_income = take(op);
   const net_income = take(net);
@@ -167,9 +169,11 @@ export async function dartDisclosures(apiKey, corpCode, from, to) {
 }
 
 export function parseDisclosureList(data) {
-  if (!data || data.status === "013") return [];
+  if (data?.status === "013") return [];
+  if (!data) throw new Error("DART 응답이 비었어요");
   if (data.status !== "000") throw new Error("DART " + (data.status || "오류") + ": " + (data.message || "응답 오류"));
-  return (data.list || []).map((x) => ({
+  if (!Array.isArray(data.list)) throw new Error("DART 공시 목록이 없어요");
+  return data.list.map((x) => ({
     report_nm: String(x.report_nm || "").trim(),
     rcept_dt: /^\d{8}$/.test(String(x.rcept_dt))
       ? x.rcept_dt.slice(0, 4) + "-" + x.rcept_dt.slice(4, 6) + "-" + x.rcept_dt.slice(6, 8) : null,

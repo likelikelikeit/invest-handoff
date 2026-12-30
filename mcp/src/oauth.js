@@ -158,18 +158,21 @@ export async function authorizeApprove(request, env) {
 }
 
 // ── 토큰 발급 ─────────────────────────────────────────
-async function issue(env, clientId) {
+async function issue(env, clientId, consume) {
   const now = Date.now();
   const access = randomToken(32);
   const refresh = randomToken(32);
   const row = (hash, kind, ttl) => env.DB.prepare(
-    "INSERT INTO mcp_tokens (token_hash, client_id, kind, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5)"
+    "INSERT INTO mcp_tokens (token_hash, client_id, kind, expires_at, created_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE changes() = 1"
   ).bind(hash, clientId, kind, iso(now + ttl), iso(now));
-  await env.DB.batch([
+  // 같은 트랜잭션에서 바로 앞 문장이 한 행을 바꿨을 때만 다음 토큰을 넣는다.
+  const [claimed] = await env.DB.batch([
+    consume(iso(now)),
     row(await sha256hex(access), "access", ACCESS_TTL),
     row(await sha256hex(refresh), "refresh", REFRESH_TTL),
     env.DB.prepare("DELETE FROM mcp_tokens WHERE expires_at < ?1").bind(iso(now)),
   ]);
+  if (!claimed.results.length) return oauthError("invalid_grant", "이미 사용했거나 만료됐어요");
   return json({
     access_token: access,
     token_type: "Bearer",
@@ -188,24 +191,24 @@ export async function token(request, env) {
       .bind(await sha256hex(String(p.code))).first();
     if (!row) return oauthError("invalid_grant", "인가 코드가 없습니다");
     if (row.used_at) return oauthError("invalid_grant", "이미 쓴 인가 코드입니다");
-    if (Date.parse(row.expires_at) < Date.now()) return oauthError("invalid_grant", "인가 코드가 만료됐습니다");
+    if (!(Date.parse(row.expires_at) > Date.now())) return oauthError("invalid_grant", "인가 코드가 만료됐습니다");
     if (row.client_id !== clientId) return oauthError("invalid_grant", "클라이언트가 다릅니다");
     if (p.redirect_uri && String(p.redirect_uri) !== row.redirect_uri) return oauthError("invalid_grant", "redirect_uri가 다릅니다");
     if ((await s256(String(p.code_verifier))) !== row.code_challenge) return oauthError("invalid_grant", "code_verifier가 맞지 않습니다");
-    await env.DB.prepare("UPDATE mcp_auth_codes SET used_at = ?1 WHERE code_hash = ?2")
-      .bind(new Date().toISOString(), row.code_hash).run();
-    return issue(env, row.client_id);
+    return issue(env, row.client_id, at => env.DB.prepare(
+      "UPDATE mcp_auth_codes SET used_at = ?1 WHERE code_hash = ?2 AND used_at IS NULL AND julianday(expires_at) > julianday(?1) RETURNING client_id"
+    ).bind(at, row.code_hash));
   }
   if (p.grant_type === "refresh_token") {
     const hash = await sha256hex(String(p.refresh_token || ""));
     const row = await env.DB.prepare("SELECT * FROM mcp_tokens WHERE token_hash = ?1 AND kind = 'refresh'").bind(hash).first();
     if (!row || row.revoked_at) return oauthError("invalid_grant", "갱신 토큰이 없습니다");
-    if (Date.parse(row.expires_at) < Date.now()) return oauthError("invalid_grant", "갱신 토큰이 만료됐습니다");
+    if (!(Date.parse(row.expires_at) > Date.now())) return oauthError("invalid_grant", "갱신 토큰이 만료됐습니다");
     if (clientId && row.client_id !== clientId) return oauthError("invalid_grant", "클라이언트가 다릅니다");
     // 갱신 토큰은 한 번 쓰면 버린다(회전).
-    await env.DB.prepare("UPDATE mcp_tokens SET revoked_at = ?1 WHERE token_hash = ?2")
-      .bind(new Date().toISOString(), hash).run();
-    return issue(env, row.client_id);
+    return issue(env, row.client_id, at => env.DB.prepare(
+      "UPDATE mcp_tokens SET revoked_at = ?1 WHERE token_hash = ?2 AND revoked_at IS NULL AND julianday(expires_at) > julianday(?1) RETURNING client_id"
+    ).bind(at, hash));
   }
   return oauthError("unsupported_grant_type", "authorization_code 또는 refresh_token만 받습니다");
 }
@@ -219,7 +222,7 @@ export async function verifyAccess(request, env) {
     "SELECT t.*, c.client_name FROM mcp_tokens t LEFT JOIN mcp_clients c ON c.client_id = t.client_id " +
     "WHERE t.token_hash = ?1 AND t.kind = 'access'"
   ).bind(hash).first();
-  if (!row || row.revoked_at || Date.parse(row.expires_at) < Date.now()) return null;
+  if (!row || row.revoked_at || !(Date.parse(row.expires_at) > Date.now())) return null;
   const today = new Date().toISOString().slice(0, 10);
   // 마지막 사용은 하루 한 번만 기록한다 (D1 쓰기 아끼기).
   if (!row.last_used_at || !row.last_used_at.startsWith(today)) {

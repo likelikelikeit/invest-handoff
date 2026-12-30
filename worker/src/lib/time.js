@@ -10,3 +10,14 @@ export function nowIso(d = new Date()) {
 export function todayKst(d = new Date()) {
   return new Date(d.getTime() + KST_MS).toISOString().slice(0, 10);
 }
+
+// 같은 초에 두 번 저장해도 다음 편집에서 이전 버전을 구분한다.
+export function nextEdit(previous) {
+  return nowIso(new Date(Math.max(Date.now(), (Date.parse(previous) || 0) + 1000)));
+}
+
+export function isDate(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d\d-\d\d$/.test(s)) return false;
+  const d = new Date(s + "T00:00:00Z");
+  return Number.isFinite(+d) && d.toISOString().slice(0,10) === s;
+}

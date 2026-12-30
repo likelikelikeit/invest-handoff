@@ -18,7 +18,11 @@ export async function kindIrSchedule(code, from, to) {
     body,
   });
   if (!res.ok) throw new Error("KIND IR 일정이 " + res.status + " 응답");
-  return parseKindIr(await res.text());
+  const html = await res.text();
+  if (!/<(?:tr|table)\b/i.test(html) && !/(?:조회|검색|등록).{0,40}없/.test(html)) {
+    throw new Error("KIND 일정 표를 확인할 수 없어요");
+  }
+  return parseKindIr(html);
 }
 
 const strip = (s) => s.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")

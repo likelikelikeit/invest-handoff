@@ -1,14 +1,13 @@
 // /events — 일정 (SPEC §5.7), /macro — 거시 시계열·점도표 (SPEC §5.8).
 
 import { json, HttpError, readJson } from "../lib/http.js";
-import { nowIso } from "../lib/time.js";
+import { isDate, nowIso } from "../lib/time.js";
 import { upsertMacroStmt, dotsId, LONG_RUN_DATE } from "../lib/macro.js";
 import { runMisc } from "../cron/misc.js";
 import { rotateFundamentals } from "../cron/weekly.js";
 import { meter } from "../lib/budget.js";
 
 const KINDS = ["earnings", "macro", "corporate", "custom"];
-const isDate = (s) => /^\d{4}-\d\d-\d\d$/.test(String(s || ""));
 
 // GET /events?from=YYYY-MM-DD&to=YYYY-MM-DD — 종목 일정은 숨긴 종목 제외, 종목 이름 포함
 export async function listEvents(request, env, headers, _p, url) {
@@ -27,7 +26,7 @@ export async function listEvents(request, env, headers, _p, url) {
 export async function createEvent(request, env, headers) {
   const b = await readJson(request);
   if (!isDate(b.date)) throw new HttpError(400, "날짜는 YYYY-MM-DD 형식이어야 합니다");
-  if (b.time != null && b.time !== "" && !/^\d\d:\d\d$/.test(b.time)) throw new HttpError(400, "시간은 HH:MM 형식이어야 합니다");
+  if (b.time != null && b.time !== "" && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(b.time)) throw new HttpError(400, "시간은 HH:MM 형식이어야 합니다");
   const title = String(b.title || "").trim();
   if (!title) throw new HttpError(400, "제목이 필요합니다");
   const kind = b.kind || "custom";

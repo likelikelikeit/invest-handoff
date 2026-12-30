@@ -20,6 +20,7 @@ export function parseEcos(data) {
     throw new Error("ECOS " + data.RESULT.CODE + ": " + data.RESULT.MESSAGE);
   }
   return (data?.StatisticSearch?.row || [])
+    .filter(r => r?.DATA_VALUE != null && String(r.DATA_VALUE).trim() !== "")
     .map((r) => ({ date: ecosDate(r.TIME), value: Number(r.DATA_VALUE) }))
     .filter((r) => r.date && Number.isFinite(r.value));
 }

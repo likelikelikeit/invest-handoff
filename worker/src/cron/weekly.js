@@ -51,6 +51,7 @@ export async function refreshFundamentals(env, secOrId, {
   const sources = [];
   if (sec.market === "US" && withMarketSource) sources.push(["yahoo", () => yahooFundamentals(env, sec.ysym, now, {
     listingCurrency: sec.currency,
+    knownFinancialCurrency: sec.financial_currency,
     adrRatio: sec.adr_ratio,
     splits: JSON.parse(sec.splits || "[]"),
   })]);
@@ -123,7 +124,8 @@ export async function refreshFundamentals(env, secOrId, {
   if (financials.length) stmts.push(upsertFinancialsStmt(env, sec.id, financials, at));
   if (yahooMetadata?.financialCurrency) {
     stmts.push(env.DB.prepare(
-      "UPDATE securities SET financial_currency=?1, financial_to_listing_rate=?2, financial_rate_as_of=?3, updated_at=?4 WHERE id=?5"
+      "UPDATE securities SET financial_currency=?1, financial_to_listing_rate=CASE WHEN financial_currency IS ?1 THEN COALESCE(?2,financial_to_listing_rate) ELSE ?2 END, " +
+      "financial_rate_as_of=CASE WHEN financial_currency IS ?1 THEN COALESCE(?3,financial_rate_as_of) ELSE ?3 END, updated_at=?4 WHERE id=?5"
     ).bind(
       yahooMetadata.financialCurrency,
       yahooMetadata.financialToListingRate ?? null,
@@ -134,7 +136,7 @@ export async function refreshFundamentals(env, secOrId, {
   }
   if (estimates.length) stmts.push(upsertEstimatesStmt(env, sec.id, estimates));
   // 지난 날짜(이미 발표한 분기)는 넣지 않는다
-  const today = now.toISOString().slice(0, 10);
+  const today = todayKst(now);
   // 확정을 먼저 쓴다: 예상 날짜는 근처(±20일)에 다른 출처의 확정이 있으면 넣지 않는다
   for (const e of [...earnings].sort((a, b) => (b.confirmed ?? -1) - (a.confirmed ?? -1))) {
     if (e.date >= today) stmts.push(...replaceEarningsStmts(env, sec.id, e.date, at, today, e));

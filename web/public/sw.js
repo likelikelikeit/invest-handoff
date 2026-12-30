@@ -15,16 +15,27 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
-  if (req.method !== "GET" || url.origin !== self.location.origin) return;
-  if (req.mode === "navigate") {
-    event.respondWith(fetch(req).then((res) => {
-      if (res.ok) caches.open(SHELL).then((cache) => cache.put("./", res.clone()));
+  if (req.method !== "GET" || url.origin !== self.location.origin || req.headers.has("Authorization")) return;
+  const key = req.mode === "navigate" ? "./" : req;
+  const hashedAsset = /\/assets\/[^/]+-[\w-]{8,}\.[\w]+$/.test(url.pathname);
+  async function load() {
+    if (hashedAsset) {
+      const hit = await caches.match(key);
+      if (hit) return hit;
+    }
+    try {
+      const res = await fetch(req);
+      if (res.ok) {
+        // 저장을 기다리지 않고 바로 돌려준다. 복사본은 본문을 쓰기 전에 만든다.
+        const copy = res.clone();
+        event.waitUntil?.(caches.open(SHELL).then((cache) => cache.put(key, copy)).catch(() => {}));
+      }
       return res;
-    }).catch(() => caches.match("./")));
-    return;
+    } catch (error) {
+      const hit = await caches.match(key);
+      if (hit) return hit;
+      throw error;
+    }
   }
-  event.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-    if (res.ok) caches.open(SHELL).then((cache) => cache.put(req, res.clone()));
-    return res;
-  })));
+  event.respondWith(load());
 });

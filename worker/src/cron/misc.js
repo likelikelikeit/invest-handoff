@@ -30,6 +30,7 @@ export async function runMisc(env, now = new Date(), { backfill = false } = {}) 
   macroSettled.forEach((r, i) => {
     const id = series[i].series_id;
     if (r.status === "fulfilled") {
+      if (!r.value.length) errors.push(id + " 자료가 비었어요");
       macro[id] = r.value.length;
       if (r.value.length) stmts.push(upsertMacroStmt(env, id, r.value));
     } else errors.push(id + ": " + String(r.reason?.message || r.reason));

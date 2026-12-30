@@ -57,8 +57,8 @@ export function multipleAt(price, row, metric) {
   const value = baseValue(row, metric);
   if (!(px > 0) || !(value > 0)) return null;
   if (metric === "ev_ebitda") {
-    if (!(row.shares > 0)) return null;
-    return (px * row.shares + Number(row.net_debt || 0)) / value;
+    if (!(row.shares > 0) || !Number.isFinite(row.net_debt)) return null;
+    return (px * row.shares + row.net_debt) / value;
   }
   return px / value;
 }
@@ -101,8 +101,8 @@ export function bandPrice(row, metric, multiple) {
   const m = Number(multiple);
   if (!(value > 0) || !(m > 0)) return null;
   if (metric === "ev_ebitda") {
-    if (!(row.shares > 0)) return null;
-    const price = (value * m - Number(row.net_debt || 0)) / row.shares;
+    if (!(row.shares > 0) || !Number.isFinite(row.net_debt)) return null;
+    const price = (value * m - row.net_debt) / row.shares;
     return price > 0 ? price : null;
   }
   return value * m;
@@ -128,8 +128,8 @@ export function scenarioTarget(a) {
   const value = Number(a?.value), multiple = Number(a?.multiple);
   if (!(value > 0) || !(multiple > 0)) return null;
   if (a.metric === "ev_ebitda") {
-    const shares = Number(a.shares), netDebt = Number(a.net_debt || 0);
-    if (!(shares > 0)) return null;
+    const shares = Number(a.shares), netDebt = Number(a.net_debt);
+    if (!(shares > 0) || !String(a.net_debt ?? "").trim() || !Number.isFinite(netDebt)) return null;
     const target = (value * multiple - netDebt) / shares;
     return target > 0 ? target : null;
   }

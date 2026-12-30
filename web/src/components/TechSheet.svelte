@@ -18,6 +18,7 @@
   let loading = $state(false);
   let action = $state(null);
   let busy = $state(false);
+  let sequence = 0;
 
   const held = $derived(data.positions.map((p) => ({ id: p.security_id, name: p.security.name })));
   const name = $derived(data.positions.find((p) => p.security_id === sid)?.security.name
@@ -28,6 +29,8 @@
     const req = ui.tech;
     if (!req) return;
     untrack(() => {
+      sequence++;
+      loading = false;
       sid = req.securityId ?? null;
       side = req.side || "buy";
       action = null;
@@ -41,16 +44,19 @@
   async function run() {
     if (sid == null) return;
     if (side === "sell" && !canSell) side = "buy";
+    const request = ++sequence;
+    const sheet = ui.tech;
+    const current = () => request === sequence && sheet === ui.tech;
     loading = true;
     err = "";
     res = null;
     try {
       const r = await api("/tech/" + sid + "?side=" + side);
-      res = r;
+      if (current()) res = r;
     } catch (e) {
-      err = e.message;
+      if (current()) err = e.message;
     } finally {
-      loading = false;
+      if (current()) loading = false;
     }
   }
 
@@ -61,7 +67,7 @@
   }
 
   async function save() {
-    if (!res) return;
+    if (busy || !res) return;
     busy = true;
     try {
       await api("/tech/" + sid + "/calls", { method: "POST", body: {

@@ -5,12 +5,16 @@
   import { won, wonSigned, pct, pctSigned, qtyDisplay, priceStr, tone } from "../lib/format.js";
   import { assignColors } from "../lib/calc/colors.js";
   import { slices as makeSlices } from "../lib/calc/portfolio.js";
+  import { data } from "../lib/data.svelte.js";
   import { appearance } from "../lib/appearance.svelte.js";
 
   let { holdings, cash, showPrice = false } = $props();
 
   let hoverId = $state(null);
 
+  const incomplete = $derived(cash.total == null || holdings.some(h => h.missingFx));
+  // 시세만 없는 종목은 평단으로 계산하고, 몇 종목인지 알린다. 환율이 없어 원화로 못 바꾸면 합계를 비운다.
+  const stale = $derived(holdings.filter(h => h.stale).length);
   const colors = $derived(assignColors(holdings));
   const stock = $derived(holdings.reduce((a, h) => a + h.qty * h.price, 0));
   const cost = $derived(holdings.reduce((a, h) => a + h.qty * h.avg, 0));
@@ -33,10 +37,14 @@
 <div class="summary">
   <div class="top">
     <div class="lbl">총자산</div>
-    <div class="total num">{won(total)}</div>
+    <div class="total num">{incomplete ? "—" : won(total)}</div>
+    {#if incomplete}
+      <div class="pl">{data.loading ? "시세를 불러오는 중이에요" : "환율이 없어 합계를 계산할 수 없어요"}</div>
+    {:else}
     <div class="pl num">
       평가손익 <span class={tone(pl)}>{wonSigned(pl)} ({pctSigned(cost > 0 ? (pl / cost) * 100 : 0)})</span>
     </div>
+    {#if stale && !data.loading}<div class="pl">시세 없는 {stale}종목은 평단으로 계산했어요</div>{/if}
 
     <div class="split" class:labels={appearance.assetSplit === "labels"} aria-label="해외·국내·현금 비중">
       <div class="bar">
@@ -58,12 +66,15 @@
         </div>
       {/if}
     </div>
+    {/if}
   </div>
 
+  {#if !incomplete}
   <div class="chart">
     <Donut slices={sl} bind:hoverId label="총자산" sub={holdings.length + "종목" + (cash.total > 0 ? " + 현금" : "")} />
   </div>
 
+  {/if}
   <ul class="list">
     {#each holdings as h (h.id)}
       {@const v = h.qty * h.price}
@@ -74,13 +85,13 @@
           <span class="nm">
             <span class="n1">{h.name}</span>
             <span class="n2 num">
-              {#if showPrice}{priceStr(h)} · {/if}{qtyDisplay(h.qty)}주 · {pct(total > 0 ? (v / total) * 100 : 0)}
+              {#if showPrice && !h.stale}{priceStr(h)} · {/if}{qtyDisplay(h.qty)}주 · {incomplete ? "—" : pct(total > 0 ? (v / total) * 100 : 0)}
             </span>
           </span>
           <span class="val">
-            <span class="v1 num">{won(v)}</span>
-            {#if h.stale}
-              <span class="v2 flat">시세 없음</span>
+            <span class="v1 num">{h.missingFx ? "—" : won(v)}</span>
+            {#if h.stale || h.missingFx}
+              <span class="v2 flat">{h.missingFx ? "환율 없음" : "시세 없음"}</span>
             {:else}
               <span class="v2 num {tone(hpl)}">{wonSigned(hpl)} ({pctSigned(h.avg > 0 ? (h.price / h.avg - 1) * 100 : 0)})</span>
             {/if}
@@ -94,10 +105,10 @@
           <span class="swatch" style:background={p.currency === "USD" ? "var(--cash-usd)" : "var(--cash-krw)"}></span>
           <span class="nm">
             <span class="n1">{p.currency === "USD" ? "달러 현금" : "원화 현금"}</span>
-            <span class="n2 num">{pct(total > 0 ? (p.krw / total) * 100 : 0)}</span>
+            <span class="n2 num">{incomplete ? "—" : pct(total > 0 ? (p.krw / total) * 100 : 0)}</span>
           </span>
           <span class="val">
-            <span class="v1 num">{won(p.krw)}</span>
+            <span class="v1 num">{p.krw == null ? "—" : won(p.krw)}</span>
             {#if p.currency === "USD"}<span class="v2 flat num">${p.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>{/if}
           </span>
         </div>

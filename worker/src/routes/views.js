@@ -3,7 +3,7 @@
 // 삭제는 자유 (사용자 결정 2026-09-19).
 
 import { json, HttpError, readJson } from "../lib/http.js";
-import { nowIso, todayKst } from "../lib/time.js";
+import { isDate, nowIso, todayKst, nextEdit } from "../lib/time.js";
 import { quote } from "../sources/yahoo.js";
 import { RATINGS, scoreOf } from "../lib/ratings.js";
 import { perAt } from "../lib/valuation.js";
@@ -107,8 +107,8 @@ export async function latestViews(request, env, headers) {
  * 의견 한 행을 넣는다. 스냅샷(가격·컨센·PER)과 기록 시각을 밖에서 준다.
  * 앱에서 바로 기록할 때는 '지금'이지만, MCP 초안을 승인할 때는 제출 시점을 그대로 쓴다 (SPEC §7.9).
  */
-export async function insertView(env, { securityId, currency, createdAt, fields: f, snapshot, backdated = false }) {
-  const row = await env.DB.prepare(
+export async function insertView(env, { approve, securityId, currency, createdAt, fields: f, snapshot, backdated = false }) {
+  const insert = env.DB.prepare(
     "INSERT INTO views (security_id, created_at, rating, rating_score, target_price, target_ccy, horizon_months, thesis, risks, conclusion, valuation, " +
     "price_at, price_at_source, upside_pct, consensus_target_at, per_at, backdated) " +
     "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) RETURNING id"
@@ -117,7 +117,11 @@ export async function insertView(env, { securityId, currency, createdAt, fields:
     f.thesis ?? null, f.risks ?? null, f.conclusion ?? null, f.valuation ?? null,
     snapshot.price, snapshot.source, f.target_price / snapshot.price - 1,
     snapshot.consensus ?? null, snapshot.per ?? null, backdated ? 1 : 0
-  ).first();
+  );
+  const writes = [insert];
+  if (approve) writes.push(approve("view_id"));
+  const [result] = await env.DB.batch(writes);
+  const row = result.results[0];
   const v = await env.DB.prepare(SELECT + "WHERE v.id = ?1").bind(row.id).first();
   return out(v);
 }
@@ -153,7 +157,7 @@ async function consensusAsOf(env, securityId, asOf) {
 function asOfDate(value, today) {
   if (value == null || value === "") return null;
   const s = String(value).trim();
-  if (!/^\d{4}-\d\d-\d\d$/.test(s)) throw new HttpError(400, "as_of는 YYYY-MM-DD 형식이어야 합니다");
+  if (!isDate(s)) throw new HttpError(400, "as_of는 YYYY-MM-DD 형식이어야 합니다");
   if (s > today) throw new HttpError(400, "미래 날짜로는 기록할 수 없습니다");
   return s === today ? null : s;
 }
@@ -200,18 +204,25 @@ export async function patchView(request, env, headers, p) {
   if (f.target_price !== undefined) {
     f.upside_pct = f.target_price / cur.price_at - 1;
     cols.push("upside_pct");
-    // 만기 전 목표가를 바꾸면 조기 적중(§5.2.5)은 옛 목표가 기준이라 무효다. 다음 크론이 새 목표가로 다시 본다.
-    if (!cur.evaluated_at && f.target_price !== cur.target_price) {
-      f.hit = null;
-      f.hit_date = null;
-      cols.push("hit", "hit_date");
-    }
   }
-  f.edited_at = nowIso();
+  // 만기 전에 바꾸면 조기 적중(§5.2.5)은 옛 값 기준이라 무효다. 다음 크론이 새 값으로 다시 본다.
+  // 이미 매긴 만기 성적은 그대로 둔다 [사용자 결정 2026-12-30].
+  if (!cur.evaluated_at &&
+      ((f.target_price !== undefined && f.target_price !== cur.target_price) ||
+       (f.horizon_months !== undefined && f.horizon_months !== cur.horizon_months))) {
+    f.hit = null;
+    f.hit_date = null;
+    cols.push("hit", "hit_date");
+  }
+  f.edited_at = nextEdit(cur.edited_at);
   cols.push("edited_at");
-  await env.DB.prepare(
-    "UPDATE views SET " + cols.map((c, i) => c + " = ?" + (i + 1)).join(", ") + " WHERE id = ?" + (cols.length + 1)
-  ).bind(...cols.map((c) => f[c]), p.id).run();
+  // 분할로 단위가 바뀐 뒤 옛 단위의 목표가가 돌아오지 않게, 폼을 연 때의 기록 가격도 견준다.
+  if (body.expected_price_at !== undefined && body.expected_price_at !== cur.price_at) throw new HttpError(409, "주식 분할로 가격 단위가 바뀌었어요. 쓴 내용을 복사한 뒤 다시 열어 주세요");
+  const expected = body.expected_edited_at === undefined ? cur.edited_at : body.expected_edited_at;
+  const saved = await env.DB.prepare(
+    "UPDATE views SET " + cols.map(c => c + " = ?").join(", ") + " WHERE id = ? AND edited_at IS ? AND price_at = ? AND evaluated_at IS ?"
+  ).bind(...cols.map(c => f[c]), p.id, expected, cur.price_at, cur.evaluated_at).run();
+  if (!saved.meta.changes) throw new HttpError(409, "다른 기기에서 수정했어요. 쓴 내용을 복사한 뒤 다시 열어 주세요");
   const v = await env.DB.prepare(SELECT + "WHERE v.id = ?1").bind(p.id).first();
   return json({ ok: true, view: out(v) }, 200, headers);
 }

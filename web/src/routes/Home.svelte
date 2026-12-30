@@ -19,6 +19,7 @@
 
 <Gate>
   <QuoteStamp />
+  {#if data.draftsError}<p class="note">{data.draftsError}</p>{/if}
   {#if data.drafts.length}
     <Section id="home-drafts" title="가져오기 대기" note="{data.drafts.length}건 · 반영하면 앱에 들어갑니다">
       <DraftsBlock />

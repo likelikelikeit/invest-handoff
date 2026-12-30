@@ -50,6 +50,14 @@ export async function runTick(env, now = new Date()) {
   const ran = [];
   const errors = [];
   try {
+    // 같은 예약 시각의 중복 전달과 뒤늦은 과거 틱은 건너뛴다.
+    const slot = Math.floor(now.getTime() / 300000);
+    const claimed = await env.DB.prepare(
+      "INSERT INTO meta(key,value,updated_at) VALUES('tick:slot',?1,?2) " +
+      "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at " +
+      "WHERE CAST(meta.value AS INTEGER) < ?1 RETURNING key"
+    ).bind(slot,nowIso(now)).first();
+    if (!claimed) return {at:nowIso(now),ran,errors,subrequests:m.fetches,d1_calls:m.d1};
     const row = await env.DB.prepare("SELECT value FROM meta WHERE key = 'tick:done'").first();
     let done = {};
     try { done = row ? JSON.parse(row.value) : {}; } catch { done = {}; }

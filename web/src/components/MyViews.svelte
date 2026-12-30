@@ -10,22 +10,28 @@
   let { id, fmt } = $props();
 
   let views = $state([]);
+  let loadError = $state(false);
+  let sequence = 0;
   let stops = $state([]); // 커버리지 중단 기록 (SPEC §5.2.9)
   let rows = $state([]);
   let loaded = $state(false);
   const chartModule = import("./PriceChart.svelte");
 
   async function fetchAll() {
+    const request = ++sequence;
     try {
       const [v, p, c] = await Promise.all([
         api("/views?security_id=" + id), api("/prices/" + id + "?range=10y"),
-        api("/coverage/suspensions?security_id=" + id).catch(() => ({ suspensions: [] })),
+        api("/coverage/suspensions?security_id=" + id).catch(() => null), // 없어도 의견은 보여 준다
       ]);
+      if (request !== sequence) return;
+      loadError = false;
       views = v.views;
       rows = p.rows;
-      stops = c.suspensions;
+      if (c) stops = c.suspensions;
     } catch {
-      views = [];
+      if (request !== sequence) return;
+      loadError = true;
     }
     loaded = true;
   }
@@ -48,9 +54,10 @@
   );
 </script>
 
+{#if loadError}<p class="note">투자의견을 불러오지 못했어요</p>{/if}
 {#if !loaded}
   <p class="note">불러오는 중…</p>
-{:else if !views.length}
+{:else if !views.length && !loadError}
   <div class="empty">
     <p class="note">이 종목은 아직 커버리지를 개시하지 않았습니다.</p>
     <button class="btn primary" onclick={() => (ui.viewForm = { securityId: id })}>커버리지 개시</button>

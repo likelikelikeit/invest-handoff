@@ -95,7 +95,7 @@
       metric, value, multiple,
       growth_pct: growthFromValue(current, value, 1) ?? growth,
       horizon_years: 1,
-      net_debt: latest?.net_debt ?? 0,
+      net_debt: latest?.net_debt ?? null,
       shares: latest?.shares ?? null,
       fiscal_year: new Date().getFullYear() + 1,
     };

@@ -6,6 +6,7 @@ const API = "https://api.stlouisfed.org/fred/series/observations";
 /** observations 응답 → [{date, value}]. 값이 '.'(결측)인 날은 뺀다. */
 export function parseFred(data) {
   return (data?.observations || [])
+    .filter(r => r?.value != null && String(r.value).trim() !== "")
     .map((o) => ({ date: o.date, value: Number(o.value) }))
     .filter((o) => /^\d{4}-\d\d-\d\d$/.test(o.date) && Number.isFinite(o.value));
 }

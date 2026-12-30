@@ -38,21 +38,25 @@
   });
 
   async function onpick(r) {
+    f.price = "";
     f.tick = r.ticker;
     f.ysym = r.symbol;
     fillPrice(r.symbol);
   }
 
   async function fillPrice(ysym) {
+    const form = f;
     priceNote = "현재가 가져오는 중…";
     try {
       const { quote, fx } = await quoteOne(ysym);
-      if (quote) {
+      if (form !== f || ysym !== f.ysym) return;
+      if (quote && !f.price) {
         const krw = quote.currency === "KRW" ? quote.price : fx ? quote.price * fx : null;
         if (krw) f.price = Math.round(krw).toLocaleString("ko-KR");
       }
       priceNote = "";
     } catch {
+      if (form !== f || ysym !== f.ysym) return;
       priceNote = "현재가를 못 가져왔습니다. 직접 넣어주세요.";
     }
   }
@@ -88,7 +92,12 @@
   function simBuy() {
     const n = row();
     if (!n) return;
-    if (!S.sim.active) S.start(holdings(), cash().total);
+    if (!S.sim.active) {
+      const real = holdings();
+      const total = cash().total;
+      if (total == null || real.some(h => h.missingFx)) return err = "환율을 받은 뒤 다시 시도해 주세요";
+      S.start(real, total);
+    }
     const known = data.positions.find((p) => p.security.ysym.toUpperCase() === n.ysym.toUpperCase());
     S.buyNew(n, known ? { id: known.security_id, isin: known.security.isin, brandColor: known.security.brand_color } : {});
     open = false;

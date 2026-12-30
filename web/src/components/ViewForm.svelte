@@ -65,6 +65,7 @@
   let val = $state({ metric: "per", value: "", multiple: "" });
   let fund = $state(null);
   let fundFor = $state(null);
+  let previousBasis = "";
 
   // 소급 기록 (SPEC §5.2.6): 앱을 쓰기 전에 했던 판단을 넣는다.
   // 그날 종가로 스냅샷을 복원한다. 성과 평가에도 같이 들어간다 (사용자 결정 2026-09-22).
@@ -117,6 +118,7 @@
           restored = true;
         }
       }
+      previousBasis = JSON.stringify([val.value, val.multiple]);
       open = true;
     });
   });
@@ -145,7 +147,7 @@
         fund = null;
       }
       const def = sec?.band_default;
-      if (def && FORM_METRICS.some((m) => m.key === def)) val = { ...val, metric: def };
+      if (!val.value && !val.multiple && def && FORM_METRICS.some((m) => m.key === def)) val = { ...val, metric: def };
     });
   });
 
@@ -172,7 +174,10 @@
 
   // 기준값·배수를 만지면 목표가 칸을 채운다. 그 뒤 목표가를 직접 고치면 그 값이 남는다.
   $effect(() => {
+    const basis = JSON.stringify([val.value, val.multiple]);
     const t = implied;
+    if (basis === previousBasis) return;
+    previousBasis = basis;
     if (t == null) return;
     const rounded = sec?.currency === "KRW" ? Math.round(t) : Math.round(t * 100) / 100;
     untrack(() => { f.target = String(rounded); });
@@ -194,6 +199,7 @@
   const formTitle = $derived(edit ? "기록 편집" : previous ? "투자의견 업데이트" : resuming ? "커버리지 재개" : "커버리지 개시");
 
   async function save() {
+    if (busy) return;
     if (sid == null) return (err = "종목을 고르세요");
     if (!f.rating) return (err = "등급을 고르세요");
     if (!(target > 0)) return (err = "목표가를 넣으세요");
@@ -206,7 +212,7 @@
         const valEdit = implied != null
           ? { valuation: { metric: val.metric, value: parseNum(val.value), multiple: parseNum(val.multiple), implied_target: implied } }
           : useVal ? { valuation: null } : {};
-        await api("/views/" + edit.id, { method: "PATCH", body: { ...body, ...valEdit } });
+        await api("/views/" + edit.id, { method: "PATCH", body: { ...body, ...valEdit, expected_edited_at: edit.edited_at ?? null, expected_price_at: edit.price_at } });
         toast("의견을 수정했습니다");
       } else {
         const asOf = backdate && f.asOf ? { as_of: f.asOf } : {};

@@ -102,6 +102,7 @@
     (f.securities = f.securities.includes(id) ? f.securities.filter((x) => x !== id) : [...f.securities, id]);
 
   async function save() {
+    if (busy) return;
     if (!f.title.trim()) return (err = "제목을 넣으세요");
     if (backdate && !f.asOf) return (err = "기록할 과거 날짜를 고르세요");
     busy = true;
@@ -112,7 +113,7 @@
     };
     try {
       if (edit) {
-        await api("/notes/" + edit.id, { method: "PATCH", body });
+        await api("/notes/" + edit.id, { method: "PATCH", body: { ...body, expected_edited_at: edit.edited_at ?? null } });
         toast("종합 의견을 수정했습니다");
       } else {
         const r = await api("/notes", { method: "POST", body });
