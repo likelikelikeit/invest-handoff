@@ -25,12 +25,12 @@ export const data = $state({
 });
 
 let viewRequest = 0, draftRequest = 0, portfolioRequest = 0, quoteRequest = 0;
-const requested = new Map();
+const applied = new Map(); // 종목(과 환율)마다 마지막으로 반영한 요청
 let portfolioOffline = false;
 
 export function resetData() {
   viewRequest++; draftRequest++; portfolioRequest++; quoteRequest++;
-  requested.clear();
+  applied.clear();
   portfolioOffline = false;
   Object.assign(data, {positions:[], cash:[], views:[], drafts:[], suspended:[], quotes:{}, market:[],
     fx:null, quoteFrom:null, quoteAt:null, fetchedAt:null, cachedAt:null, offline:false, loaded:false,
@@ -88,20 +88,18 @@ export async function refreshQuotes(extra = []) {
   const syms = [...new Set(data.positions.map((p) => p.security.ysym).concat(data.market.map((s) => s.ysym), extra))];
   if (!syms.length) return;
   const request = ++quoteRequest;
-  for (const sym of syms) requested.set(sym, request);
   try {
     const q = await api("/quotes?symbols=" + encodeURIComponent(syms.join(",")));
     const quotes = { ...data.quotes };
     for (const sym of syms) {
-      if (requested.get(sym) !== request) continue;
-      // 이번에 못 받은 종목은 앞서 받은 시세를 둔다. 기준 시각이 함께 표시된다.
-      if (q.quotes[sym]?.price > 0) quotes[sym] = q.quotes[sym];
+      // 더 늦게 보낸 요청이 이미 넣은 값은 덮지 않는다. 이번에 못 받은 종목은 앞서 받은 시세를 둔다.
+      if (q.quotes[sym]?.price > 0 && !(applied.get(sym) > request)) { quotes[sym] = q.quotes[sym]; applied.set(sym, request); }
     }
     data.quotes = quotes;
+    if (q.fx?.USDKRW > 0 && !(applied.get("fx") > request)) { data.fx = q.fx.USDKRW; applied.set("fx", request); }
     if (request !== quoteRequest) return;
     data.offline = portfolioOffline || Boolean(q._offline);
     if (q._offline) data.cachedAt = q._cached_at || data.cachedAt;
-    if (q.fx?.USDKRW > 0) data.fx = q.fx.USDKRW;
     const times = Object.values(quotes).map(x => x.time).filter(Boolean).sort();
     data.quoteFrom = times[0] || null;
     data.quoteAt = times.at(-1) || null;

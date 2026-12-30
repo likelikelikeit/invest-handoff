@@ -75,9 +75,13 @@ it("스냅샷 실패에도 의견 평가와 오류 기록",async()=>{
  const env={DB:makeDb()};
  vi.stubGlobal("fetch",async()=>{throw Error("offline")});
  env.DB.raw.exec("INSERT INTO positions VALUES(1,1,100,'KRW','manual','2026-12-30');INSERT INTO prices(security_id,date,close) VALUES(1,'2027-01-04',105);INSERT INTO views (security_id,created_at,rating,rating_score,target_price,target_ccy,horizon_months,price_at,upside_pct) VALUES(1,'2026-12-04','매수',3,120,'KRW',1,100,.2);CREATE TRIGGER broken BEFORE INSERT ON position_snapshots BEGIN SELECT raise(abort,'test');END");
- const report=await runDaily(env,"us",new Date("2027-01-04T22:00Z"));
+ const at=new Date("2027-01-04T22:00Z");
+ // 나머지를 마친 뒤 실패로 끝나야 다음 틱이 마감을 다시 한다
+ await expect(runDaily(env,"us",at)).rejects.toThrow("스냅샷");
+ const report=JSON.parse(env.DB.raw.prepare("select value from meta where key='cron:us'").get().value);
  expect(report.views_evaluated).toBe(1);
- expect(report.errors.some(e=>e.includes("스냅샷"))).toBe(true);
+ env.DB.raw.exec("DROP TRIGGER broken");
+ expect((await runDaily(env,"us",at)).snapshots).toBe(1);
 });
 it("통화가 다른 부분 재무 갱신으로 정상 값 단위를 바꾸지 않음",async()=>{
  const env={DB:makeDb()};

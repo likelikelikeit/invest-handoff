@@ -203,9 +203,9 @@
       <Section id="sd-mine" title="내 보유">
         <dl class="mine">
           <div><dt>수량</dt><dd class="num">{qtyDisplay(h.qty)}주</dd></div>
-          <div><dt>평단</dt><dd class="num">{h.missingCost ? "—" : won(h.avg)}</dd></div>
+          <div><dt>평단</dt><dd class="num">{h.missingFx ? "—" : won(h.avg)}</dd></div>
           <div><dt>평가액</dt><dd class="num">{h.stale ? "시세 없음" : won(h.qty * h.price)}</dd></div>
-          <div><dt>평가손익</dt><dd class="num {tone((h.price - h.avg) * h.qty)}">{#if h.stale || h.missingCost}—{:else}{wonSigned((h.price - h.avg) * h.qty)} ({pctSigned(h.avg > 0 ? (h.price / h.avg - 1) * 100 : 0)}){/if}</dd></div>
+          <div><dt>평가손익</dt><dd class="num {tone((h.price - h.avg) * h.qty)}">{#if h.stale || h.missingFx}—{:else}{wonSigned((h.price - h.avg) * h.qty)} ({pctSigned(h.avg > 0 ? (h.price / h.avg - 1) * 100 : 0)}){/if}</dd></div>
         </dl>
         <div class="edit">
           <label><span>수량</span><input class="num" bind:value={qty} inputmode="decimal" /></label>

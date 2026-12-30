@@ -22,13 +22,13 @@
     try {
       const [v, p, c] = await Promise.all([
         api("/views?security_id=" + id), api("/prices/" + id + "?range=10y"),
-        api("/coverage/suspensions?security_id=" + id),
+        api("/coverage/suspensions?security_id=" + id).catch(() => null), // 없어도 의견은 보여 준다
       ]);
       if (request !== sequence) return;
       loadError = false;
       views = v.views;
       rows = p.rows;
-      stops = c.suspensions;
+      if (c) stops = c.suspensions;
     } catch {
       if (request !== sequence) return;
       loadError = true;

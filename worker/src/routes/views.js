@@ -214,6 +214,8 @@ export async function patchView(request, env, headers, p) {
   }
   f.edited_at = nextEdit(cur.edited_at);
   cols.push("edited_at");
+  // 분할로 단위가 바뀐 뒤 옛 단위의 목표가가 돌아오지 않게, 폼을 연 때의 기록 가격도 견준다.
+  if (body.expected_price_at !== undefined && body.expected_price_at !== cur.price_at) throw new HttpError(409, "주식 분할로 가격 단위가 바뀌었어요. 쓴 내용을 복사한 뒤 다시 열어 주세요");
   const expected = body.expected_edited_at === undefined ? cur.edited_at : body.expected_edited_at;
   const saved = await env.DB.prepare(
     "UPDATE views SET " + cols.map(c => c + " = ?").join(", ") + " WHERE id = ? AND edited_at IS ? AND price_at = ?"

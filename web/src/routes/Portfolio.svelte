@@ -22,7 +22,7 @@
   // ── 보기 모드 ──
   const real = $derived(holdings());
   const realCash = $derived(cash());
-  const incomplete = $derived(realCash.total == null || real.some(h => h.missingCost));
+  const incomplete = $derived(realCash.total == null || real.some(h => h.missingFx));
   const realState = $derived({ holdings: real, removed: [], deposit: realCash.total });
   const realStats = $derived(stats(realState, computed(realState)));
   let histories = $state({});

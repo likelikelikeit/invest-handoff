@@ -12,7 +12,7 @@
 
   let hoverId = $state(null);
 
-  const incomplete = $derived(cash.total == null || holdings.some(h => h.missingCost));
+  const incomplete = $derived(cash.total == null || holdings.some(h => h.missingFx));
   // 시세만 없는 종목은 평단으로 계산하고, 몇 종목인지 알린다. 환율이 없어 원화로 못 바꾸면 합계를 비운다.
   const stale = $derived(holdings.filter(h => h.stale).length);
   const colors = $derived(assignColors(holdings));
@@ -89,9 +89,9 @@
             </span>
           </span>
           <span class="val">
-            <span class="v1 num">{h.missingCost ? "—" : won(v)}</span>
-            {#if h.stale || h.missingCost}
-              <span class="v2 flat">{h.stale ? "시세 없음" : "환율 없음"}</span>
+            <span class="v1 num">{h.missingFx ? "—" : won(v)}</span>
+            {#if h.stale || h.missingFx}
+              <span class="v2 flat">{h.missingFx ? "환율 없음" : "시세 없음"}</span>
             {:else}
               <span class="v2 num {tone(hpl)}">{wonSigned(hpl)} ({pctSigned(h.avg > 0 ? (h.price / h.avg - 1) * 100 : 0)})</span>
             {/if}

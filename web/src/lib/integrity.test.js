@@ -23,6 +23,19 @@ it("과거 응답이 최신 시세와 환율을 덮지 않음",async()=>{
  old.resolve(quotes(1));await first;
  expect([data.quotes.ZZ.price,data.fx]).toEqual([2,2]);
 });
+it("나중 요청이 못 받은 종목과 환율은 먼저 보낸 요청의 값으로 채움",async()=>{
+ data.quotes={};data.fx=null;
+ const old=Promise.withResolvers();
+ vi.stubGlobal("fetch",vi.fn().mockReturnValueOnce(old.promise).mockResolvedValueOnce(response({quotes:{ZZA:{price:2}},fx:{USDKRW:null},at:"x"})));
+ const first=refreshQuotes(["ZZA","ZZB"]);
+ await refreshQuotes(["ZZA","ZZB"]);
+ old.resolve(response({quotes:{ZZA:{price:1},ZZB:{price:5}},fx:{USDKRW:1300},at:"x"}));await first;
+ expect([data.quotes.ZZA.price,data.quotes.ZZB?.price,data.fx]).toEqual([2,5,1300]);
+});
+it("시세는 있는데 환율이 없으면 원화 평단이어도 합계를 비움",()=>{
+ const h=holdingFromPosition({security_id:1,security:{name:"시험",ticker:"ZZ",currency:"USD"},qty:2,avg_price:10000,avg_ccy:"KRW"},{price:12,currency:"USD"},null);
+ expect(h.missingFx).toBe(true);
+});
 it("의견과 초안 실패 표시",async()=>{
  vi.stubGlobal("fetch",async()=>{throw Error()});
  await loadViews();await loadDrafts();

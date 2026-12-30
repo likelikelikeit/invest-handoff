@@ -95,7 +95,7 @@
     if (!S.sim.active) {
       const real = holdings();
       const total = cash().total;
-      if (total == null || real.some(h => h.missingCost)) return err = "환율을 받은 뒤 다시 시도해 주세요";
+      if (total == null || real.some(h => h.missingFx)) return err = "환율을 받은 뒤 다시 시도해 주세요";
       S.start(real, total);
     }
     const known = data.positions.find((p) => p.security.ysym.toUpperCase() === n.ysym.toUpperCase());

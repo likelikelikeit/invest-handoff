@@ -212,7 +212,7 @@
         const valEdit = implied != null
           ? { valuation: { metric: val.metric, value: parseNum(val.value), multiple: parseNum(val.multiple), implied_target: implied } }
           : useVal ? { valuation: null } : {};
-        await api("/views/" + edit.id, { method: "PATCH", body: { ...body, ...valEdit, expected_edited_at: edit.edited_at ?? null } });
+        await api("/views/" + edit.id, { method: "PATCH", body: { ...body, ...valEdit, expected_edited_at: edit.edited_at ?? null, expected_price_at: edit.price_at } });
         toast("의견을 수정했습니다");
       } else {
         const asOf = backdate && f.asOf ? { as_of: f.asOf } : {};

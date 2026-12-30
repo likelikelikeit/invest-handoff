@@ -1,5 +1,5 @@
 // M8 오프라인 셸. API JSON은 토큰별로 web/src/lib/api.js가 Cache API에 저장한다.
-const SHELL = "invest-shell-v2";
+const SHELL = "invest-shell-v1";
 const CORE = ["./", "./manifest.webmanifest", "./icon.svg", "./apple-touch-icon.png", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {

@@ -83,6 +83,24 @@ it("만기 후 목표 변경은 재평가",async()=>{
  await patchView({json:async()=>({target_price:110})},env,{},{id:1});
  expect(env.DB.raw.prepare("select evaluated_at from views").get().evaluated_at).toBeNull();
 });
+it("평가하는 사이 고친 의견에는 옛 성적을 쓰지 않음",async()=>{
+ const env=viewDb(), prepare=env.DB.prepare.bind(env.DB);
+ let edited=false;
+ env.DB.prepare=sql=>{
+  if(!edited && sql.startsWith("WITH due")){ edited=true; env.DB.raw.exec("UPDATE views SET target_price=9999, horizon_months=24"); }
+  return prepare(sql);
+ };
+ await evaluateViews(env,new Date("2027-01-05T22:00Z"));
+ expect(edited).toBe(true);
+ expect(env.DB.raw.prepare("select evaluated_at,hit from views").get()).toMatchObject({evaluated_at:null,hit:null});
+});
+it("분할 뒤 옛 단위로 연 폼은 저장하지 않음",async()=>{
+ const env=viewDb(), {price_at}=env.DB.raw.prepare("select price_at from views").get();
+ env.DB.raw.exec("UPDATE views SET price_at=price_at/2, target_price=target_price/2");
+ const save=expected_price_at=>patchView({json:async()=>({thesis:"새 글",expected_price_at})},env,{},{id:1});
+ await expect(save(price_at)).rejects.toMatchObject({status:409});
+ await save(price_at/2);
+});
 it.each(["views","notes"])("두 기기의 편집 충돌 %s",async table=>{
  const env=viewDb();
  env.DB.raw.exec("INSERT INTO notes(created_at,title) VALUES('2026-12-30','시험')");

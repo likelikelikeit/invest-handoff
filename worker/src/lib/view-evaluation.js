@@ -28,13 +28,13 @@ export async function evaluateViews(env, now = new Date()) {
   const { results: pending } = await env.DB.prepare(
     "SELECT id, security_id, created_at, horizon_months, target_price, price_at, hit FROM views " +
     "WHERE evaluated_at IS NULL AND withdrawn_at IS NULL " +
-    "ORDER BY date(substr(created_at,1,10),'+' || horizon_months || ' months') <= ?1 DESC, " +
+    "ORDER BY date(substr(created_at,1,10),'+' || horizon_months || ' months') BETWEEN date(?1,'-14 days') AND ?1 DESC, " +
     "(row_number() OVER (ORDER BY id) - 1 + CAST(julianday(?1) AS INTEGER)*97) % count(*) OVER (), id LIMIT 100"
   ).bind(today).all();
   const all = pending.map((v) => ({
     id: v.id, security_id: v.security_id, start: v.created_at.slice(0, 10),
     end: horizonEnd(v.created_at, v.horizon_months), target: v.target_price, price_at: v.price_at,
-    hit: v.hit, due: horizonEnd(v.created_at, v.horizon_months) <= today,
+    hit: v.hit, horizon: v.horizon_months, due: horizonEnd(v.created_at, v.horizon_months) <= today,
   }));
   if (!all.length) return 0;
 
@@ -49,18 +49,19 @@ export async function evaluateViews(env, now = new Date()) {
     "FROM due d LEFT JOIN prices p ON p.security_id = d.security_id AND p.date BETWEEN d.start_date AND d.end_date GROUP BY d.id"
   ).bind(packed).all();
 
+  // 계산하는 사이 목표가나 기간을 고친 의견에는 쓰지 않는다. 다음 크론이 새 값으로 본다.
   const byId = new Map(all.map((v) => [v.id, v]));
   let changes = 0;
 
   // 1) 조기 적중: 기간 중인데 이미 닿은 것. 한 번만 쓴다(hit가 비어 있을 때만).
   const early = calculated
     .filter((r) => r.hit_date && !byId.get(r.id).due && byId.get(r.id).hit == null)
-    .map((r) => [r.id, r.hit_date]);
+    .map((r) => [r.id, r.hit_date, Number(r.target), byId.get(r.id).horizon]);
   if (early.length) {
     const r = await env.DB.prepare(
-      "WITH vals AS (SELECT json_extract(value,'$[0]') id, json_extract(value,'$[1]') hit_date FROM json_each(?1)) " +
+      "WITH vals AS (SELECT json_extract(value,'$[0]') id, json_extract(value,'$[1]') hit_date, json_extract(value,'$[2]') target, json_extract(value,'$[3]') horizon FROM json_each(?1)) " +
       "UPDATE views SET hit = 1, hit_date = (SELECT hit_date FROM vals WHERE vals.id = views.id) " +
-      "WHERE id IN (SELECT id FROM vals) AND evaluated_at IS NULL AND hit IS NULL"
+      "WHERE evaluated_at IS NULL AND hit IS NULL AND EXISTS (SELECT 1 FROM vals WHERE vals.id=views.id AND vals.target=views.target_price AND vals.horizon=views.horizon_months)"
     ).bind(JSON.stringify(early)).run();
     changes += r.meta.changes;
   }
@@ -70,19 +71,19 @@ export async function evaluateViews(env, now = new Date()) {
   const rows = calculated.filter((r) => byId.get(r.id).due && Number(r.price_at_horizon) > 0).map((r) => {
     const targetReturn = Number(r.target) / Number(r.price_at) - 1;
     const actualReturn = Number(r.price_at_horizon) / Number(r.price_at) - 1;
-    return [r.id, at, r.hit_date ? 1 : 0, r.hit_date || null, Number(r.price_at_horizon), actualReturn, targetReturn, Math.abs(actualReturn - targetReturn)];
+    return [r.id, at, r.hit_date ? 1 : 0, r.hit_date || null, Number(r.price_at_horizon), actualReturn, targetReturn, Math.abs(actualReturn - targetReturn), Number(r.target), byId.get(r.id).horizon];
   });
   if (!rows.length) return changes;
   const updates = JSON.stringify(rows);
   const result = await env.DB.prepare(
     "WITH vals AS (SELECT json_extract(value,'$[0]') id, json_extract(value,'$[1]') evaluated_at, " +
     "json_extract(value,'$[2]') hit, json_extract(value,'$[3]') hit_date, json_extract(value,'$[4]') price_at_horizon, " +
-    "json_extract(value,'$[5]') actual_return, json_extract(value,'$[6]') target_return, json_extract(value,'$[7]') abs_error FROM json_each(?1)) " +
+    "json_extract(value,'$[5]') actual_return, json_extract(value,'$[6]') target_return, json_extract(value,'$[7]') abs_error, json_extract(value,'$[8]') target, json_extract(value,'$[9]') horizon FROM json_each(?1)) " +
     "UPDATE views SET evaluated_at=(SELECT evaluated_at FROM vals WHERE vals.id=views.id), " +
     "hit=(SELECT hit FROM vals WHERE vals.id=views.id), hit_date=(SELECT hit_date FROM vals WHERE vals.id=views.id), " +
     "price_at_horizon=(SELECT price_at_horizon FROM vals WHERE vals.id=views.id), actual_return=(SELECT actual_return FROM vals WHERE vals.id=views.id), " +
     "target_return=(SELECT target_return FROM vals WHERE vals.id=views.id), abs_error=(SELECT abs_error FROM vals WHERE vals.id=views.id) " +
-    "WHERE id IN (SELECT id FROM vals) AND evaluated_at IS NULL"
+    "WHERE evaluated_at IS NULL AND EXISTS (SELECT 1 FROM vals WHERE vals.id=views.id AND vals.target=views.target_price AND vals.horizon=views.horizon_months)"
   ).bind(updates).run();
   return changes + result.meta.changes;
 }

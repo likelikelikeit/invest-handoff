@@ -4,7 +4,7 @@
 // state 모양: {holdings, removed, deposit}
 //   deposit = 시작 현금(실제 현금 원화 환산 + 추가 납입금). 매매로 변하지 않는다.
 
-/** D1 보유 + 시세 → holding. 시세가 없으면 평단으로 두고 stale 표시. */
+/** D1 보유 + 시세 → holding. 시세가 없으면 평단으로 두고 stale 표시. 환율이 없어 원화 금액을 모르면 missingFx. */
 export function holdingFromPosition(p, quote, fx) {
   const s = p.security;
   const toKrw = (v, ccy) => (ccy === "USD" ? (fx > 0 ? v * fx : null) : v);
@@ -15,6 +15,7 @@ export function holdingFromPosition(p, quote, fx) {
     priceNative = quote.price;
     price = toKrw(quote.price, quote.currency || s.currency);
   }
+  const noFx = priceNative > 0 && price == null; // 시세는 있는데 원화로 바꾸지 못했다
   const stale = !(price > 0);
   if (stale) price = avg || 0;
   return {
@@ -37,7 +38,7 @@ export function holdingFromPosition(p, quote, fx) {
     baseAvg: avg || 0,
     realized: 0,
     stale,
-    missingCost: avg == null,
+    missingFx: avg == null || noFx,
   };
 }
 
