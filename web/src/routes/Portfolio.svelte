@@ -22,6 +22,7 @@
   // ── 보기 모드 ──
   const real = $derived(holdings());
   const realCash = $derived(cash());
+  const incomplete = $derived(realCash.total == null || real.some(h => h.missingCost));
   const realState = $derived({ holdings: real, removed: [], deposit: realCash.total });
   const realStats = $derived(stats(realState, computed(realState)));
   let histories = $state({});
@@ -73,11 +74,15 @@
   });
   async function saveCash(ccy, v) {
     try {
-      await api("/cash/" + ccy, { method: "PUT", body: { amount: parseNum(v) } });
+      const amount = Number(v.trim().replaceAll(",", ""));
+      if (!v.trim() || !Number.isFinite(amount) || amount < 0) throw new Error("현금 잔액을 확인해 주세요");
+      const expected_updated_at = data.cash.find(c => c.currency === ccy)?.updated_at ?? null;
+      await api("/cash/" + ccy, { method: "PUT", body: { amount, expected_updated_at } });
       await load();
       toast((ccy === "USD" ? "달러" : "원화") + " 현금을 저장했습니다");
     } catch (e) {
       toast("실패: " + e.message);
+      if (e.status === 409) await load(); // 다른 기기에서 바꾼 값을 바로 보여 준다
     }
   }
 
@@ -115,6 +120,7 @@
   let hoverId = $state(null);
 
   function startSim() {
+    if (incomplete) return toast("환율을 받은 뒤 다시 시도해 주세요");
     S.start(real, realCash.total);
   }
   function cancelSim() {
@@ -123,6 +129,7 @@
   }
   function resetSim() {
     if (!confirm("지금 실제 보유에서 다시 시작합니다.")) return;
+    if (incomplete) return toast("환율을 받은 뒤 다시 시도해 주세요");
     S.start(real, realCash.total);
   }
   let saveOpen = $state(false);
@@ -161,7 +168,7 @@
       <button class="btn" onclick={cancelSim}>취소</button>
       <button class="btn primary" onclick={askSave}>저장</button>
     {:else}
-      <button class="btn primary" onclick={startSim}>시뮬레이션</button>
+      <button class="btn primary" onclick={startSim} disabled={incomplete}>시뮬레이션</button>
     {/if}
   {/if}
 </PageHead>
@@ -186,12 +193,12 @@
     </Section>
 
     <Section id="pf-stats" title="비중">
-      <StatsBlock st={realStats} />
+      {#if incomplete}<p class="note">환율이 없어 계산할 수 없어요</p>{:else}<StatsBlock st={realStats} />{/if}
     </Section>
 
     <Section id="pf-risk" title="위험과 제약" note="내 가정과 계산값">
-      <RiskSummary holdings={real} risk={realRisk} loading={riskLoading} error={riskError} {limits} warnings={realWarnings}
-        editable onExpected={saveExpected} onLimits={saveLimits} />
+      {#if incomplete}<p class="note">환율이 없어 계산할 수 없어요</p>{:else}<RiskSummary holdings={real} risk={realRisk} loading={riskLoading} error={riskError} {limits} warnings={realWarnings}
+        editable onExpected={saveExpected} onLimits={saveLimits} />{/if}
     </Section>
 
     <Section id="pf-scenarios" title="저장한 시뮬" note={scenarios.length ? scenarios.length + "개" : ""}>

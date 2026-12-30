@@ -1,6 +1,6 @@
 // 투자의견 사후평가 (SPEC §5.2.5). 계산은 코드가 하고, LLM은 관여하지 않는다.
 
-import { nowIso, todayKst } from "./time.js";
+import { nowIso } from "./time.js";
 
 /** 기록일 + 개월. 말일은 그 달의 말일로 보정한다. */
 export function horizonEnd(createdAt, months) {
@@ -24,11 +24,13 @@ export function horizonEnd(createdAt, months) {
  * 커버리지 중단으로 철회된 의견(withdrawn_at)은 보지 않는다 (§5.2.9).
  */
 export async function evaluateViews(env, now = new Date()) {
-  const today = todayKst(now);
+  const today = now.toISOString().slice(0, 10); // 미국 마감 틱의 거래일
   const { results: pending } = await env.DB.prepare(
     "SELECT id, security_id, created_at, horizon_months, target_price, price_at, hit FROM views " +
-    "WHERE evaluated_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at, id LIMIT 100"
-  ).all();
+    "WHERE evaluated_at IS NULL AND withdrawn_at IS NULL " +
+    "ORDER BY date(substr(created_at,1,10),'+' || horizon_months || ' months') <= ?1 DESC, " +
+    "(row_number() OVER (ORDER BY id) - 1 + CAST(julianday(?1) AS INTEGER)*97) % count(*) OVER (), id LIMIT 100"
+  ).bind(today).all();
   const all = pending.map((v) => ({
     id: v.id, security_id: v.security_id, start: v.created_at.slice(0, 10),
     end: horizonEnd(v.created_at, v.horizon_months), target: v.target_price, price_at: v.price_at,
@@ -43,7 +45,7 @@ export async function evaluateViews(env, now = new Date()) {
     "json_extract(value,'$[4]') target, json_extract(value,'$[5]') price_at FROM json_each(?1)) " +
     "SELECT d.id, d.target, d.price_at, " +
     "MIN(CASE WHEN (d.target >= d.price_at AND p.high >= d.target) OR (d.target < d.price_at AND p.low <= d.target) THEN p.date END) hit_date, " +
-    "(SELECT p2.close FROM prices p2 WHERE p2.security_id = d.security_id AND p2.date BETWEEN d.start_date AND d.end_date ORDER BY p2.date DESC LIMIT 1) price_at_horizon " +
+    "(SELECT p2.close FROM prices p2 WHERE p2.security_id = d.security_id AND p2.date BETWEEN MAX(d.start_date, date(d.end_date, '-7 days')) AND d.end_date AND p2.close > 0 ORDER BY p2.date DESC LIMIT 1) price_at_horizon " +
     "FROM due d LEFT JOIN prices p ON p.security_id = d.security_id AND p.date BETWEEN d.start_date AND d.end_date GROUP BY d.id"
   ).bind(packed).all();
 

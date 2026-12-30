@@ -14,7 +14,7 @@ async function get(code, suffix) {
 }
 
 export function naverNumber(value) {
-  if (value == null || value === "" || value === "-") return null;
+  if (value == null || String(value).trim() === "" || value === "-") return null;
   const n = Number(String(value).replace(/,/g, ""));
   return Number.isFinite(n) ? n : null;
 }
@@ -95,13 +95,20 @@ export function parseNaverConsensus(data, fallbackDate) {
 /** 국내 종목의 네이버 재무·컨센서스. 세 요청은 독립이라 병렬로 받는다. */
 export async function naverFundamentals(ticker, now = new Date()) {
   const asOf = now.toISOString().slice(0, 10);
-  const [integration, quarter, annual] = await Promise.all([
+  const responses = await Promise.allSettled([
     get(ticker, "/integration"), get(ticker, "/finance/quarter"), get(ticker, "/finance/annual"),
   ]);
+  const errors = [];
+  const [integration, quarter, annual] = responses.map(r => {
+    if (r.status === "fulfilled") return r.value;
+    errors.push(String(r.reason?.message || r.reason));
+    return null;
+  });
   const q = parseNaverFinance(quarter, "Q", asOf);
   const fy = parseNaverFinance(annual, "FY", asOf);
   const consensus = parseNaverConsensus(integration, asOf);
   return {
+    errors,
     financials: q.financials.concat(fy.financials),
     estimates: (consensus ? [consensus] : []).concat(fy.estimates),
     earningsDate: null,

@@ -18,9 +18,9 @@ export function upsertBarsStmt(env, bars) {
     "json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[5]') " +
     "FROM json_each(?1) WHERE true " +
     "ON CONFLICT(security_id, date) DO UPDATE SET open = excluded.open, high = excluded.high, low = excluded.low, " +
-    "close = excluded.close, volume = excluded.volume " +
+    "close = excluded.close, volume = COALESCE(excluded.volume,prices.volume) " +
     "WHERE prices.open IS NOT excluded.open OR prices.high IS NOT excluded.high OR prices.low IS NOT excluded.low " +
-    "OR prices.close IS NOT excluded.close OR prices.volume IS NOT excluded.volume"
+    "OR prices.close IS NOT excluded.close OR prices.volume IS NOT COALESCE(excluded.volume,prices.volume)"
   ).bind(packed);
 }
 

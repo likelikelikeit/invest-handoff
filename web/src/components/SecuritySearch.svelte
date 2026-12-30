@@ -10,9 +10,11 @@
   let open = $state(false);
   let note = $state("");
   let timer = null;
-  let lastQ = "";
+  let generation = 0;
 
   function close() {
+    generation++;
+    clearTimeout(timer);
     open = false;
     items = [];
     cursor = -1;
@@ -21,18 +23,19 @@
 
   function oninput() {
     const q = value.trim();
+    const request = ++generation;
     clearTimeout(timer);
     if (q.length < 2) return close();
     timer = setTimeout(async () => {
-      if (q === lastQ && open) return;
-      lastQ = q;
       try {
         const r = await api(searchPath+"?q=" + encodeURIComponent(q));
+        if (request !== generation) return;
         items = r.results || [];
         cursor = -1;
         note = items.length ? "" : "결과가 없습니다. 직접 입력해도 됩니다.";
         open = true;
       } catch (e) {
+        if (request !== generation) return;
         items = [];
         note = e.message;
         open = true;

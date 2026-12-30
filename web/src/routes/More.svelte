@@ -3,7 +3,7 @@
   // 일정 캘린더·거시 상세·판정 규칙 편집은 해당 마일스톤에서.
   import PageHead from "../components/PageHead.svelte";
   import { api, settings, DEFAULT_API_BASE } from "../lib/api.js";
-  import { load } from "../lib/data.svelte.js";
+  import { load, resetData } from "../lib/data.svelte.js";
   import { ui } from "../lib/ui.svelte.js";
   import { setTheme, themeMode } from "../lib/theme.js";
   import { appearance, setAssetSplit } from "../lib/appearance.svelte.js";
@@ -16,10 +16,13 @@
   let theme = $state(themeMode());
 
   function save() {
+    resetData();
+    positions = [];
     settings.apiBase = apiBase.trim() === DEFAULT_API_BASE ? "" : apiBase.trim();
     settings.token = token;
     apiBase = settings.apiBase;
-    status = { kind: "idle", text: "저장했습니다" };
+    status = { kind: "idle", text: "저장했어요" };
+    if (settings.token) load();
   }
 
   async function check() {
@@ -30,7 +33,6 @@
       const data = await api("/portfolio");
       positions = data.positions;
       status = { kind: "ok", text: "연결됨 · 보유 " + data.positions.length + "종목" };
-      load();
     } catch (e) {
       status = { kind: "bad", text: e.message };
     }

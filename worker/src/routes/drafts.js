@@ -6,7 +6,7 @@ import { nowIso } from "../lib/time.js";
 import { insertView, viewFields } from "./views.js";
 import { insertNote, noteFields } from "./notes.js";
 import { mergeRows } from "./portfolio.js";
-import { putCashRows } from "./securities.js";
+import { cashStatements } from "./securities.js";
 import { suspendCoverage, suspendFields } from "./coverage.js";
 
 const out = (d) => ({ ...d, payload: JSON.parse(d.payload), result: d.result ? JSON.parse(d.result) : null });
@@ -31,9 +31,13 @@ async function pending(env, id) {
   return out(d);
 }
 
-async function resolve(env, id, status, result) {
-  await env.DB.prepare("UPDATE import_drafts SET status = ?1, resolved_at = ?2, result = ?3 WHERE id = ?4")
-    .bind(status, nowIso(), result ? JSON.stringify(result) : null, id).run();
+// 실제 쓰기와 상태 전이를 같은 D1 batch에 넣는다. 경합하면 status의
+// NOT NULL 제약으로 앞선 쓰기도 모두 취소된다. INSERT 바로 뒤에 ID를 기록한다.
+function approval(env, id) {
+  return (key, result = null) => env.DB.prepare(
+    "UPDATE import_drafts SET status = CASE WHEN status = 'pending' THEN 'applied' END, " +
+    "resolved_at = ?1, result = CASE WHEN ?2 IS NULL THEN ?3 ELSE json_object(?2,last_insert_rowid()) END WHERE id = ?4"
+  ).bind(nowIso(), key, result && JSON.stringify(result), id);
 }
 
 /**
@@ -43,15 +47,24 @@ async function resolve(env, id, status, result) {
  */
 export async function applyDraft(request, env, headers, p) {
   const d = await pending(env, p.id);
-  const body = await readJson(request).catch(() => ({}));
+  try {
+    return await applyPending(request, env, headers, p, d);
+  } catch (error) {
+    await pending(env, p.id);
+    throw error;
+  }
+}
+
+async function applyPending(request, env, headers, p, d) {
+  const approve = approval(env, p.id);
+  const body = request.body === null ? {} : await readJson(request);
 
   if (d.kind === "portfolio") {
     const rows = Array.isArray(body.rows) && body.rows.length ? body.rows : d.payload.rows;
     const cash = Array.isArray(body.cash) ? body.cash : d.payload.cash || [];
-    const merged = await mergeRows(env, rows, true);
-    const cashRows = cash.length ? await putCashRows(env, cash) : [];
+    const cashRows = cashStatements(env, cash);
+    const merged = await mergeRows(env, rows, true, result => [...cashRows, approve(null, {...result, cash:cashRows.length})]);
     const result = { added: merged.added, updated: merged.updated, cash: cashRows.length };
-    await resolve(env, p.id, "applied", result);
     return json({ ok: true, ...result, changes: merged.changes }, 200, headers);
   }
 
@@ -61,21 +74,21 @@ export async function applyDraft(request, env, headers, p) {
     if (!sec) throw new HttpError(404, "종목 " + v.security_id + "이(가) 없습니다");
     const f = viewFields(v, false);
     const view = await insertView(env, {
+      approve,
       securityId: sec.id, currency: sec.currency, createdAt: nowIso(new Date(d.proposed_at)), fields: f,
       snapshot: v.snapshot,
     });
-    await resolve(env, p.id, "applied", { view_id: view.id });
     return json({ ok: true, view }, 200, headers);
   }
 
   if (d.kind === "note") {
     const p2 = d.payload;
     const note = await insertNote(env, {
+      approve,
       fields: noteFields(p2, false),
       securities: Array.isArray(p2.securities) ? p2.securities : [],
       createdAt: nowIso(new Date(d.proposed_at)), // 대화에서 정리한 그 시각
     });
-    await resolve(env, p.id, "applied", { note_id: note.id });
     return json({ ok: true, note }, 200, headers);
   }
 
@@ -83,9 +96,9 @@ export async function applyDraft(request, env, headers, p) {
     // 커버리지 중단 초안 (§5.2.9): 제출 시각과 그때 종가로 중단한다.
     const s = d.payload;
     const suspension = await suspendCoverage(env, {
+      approve,
       securityId: s.security_id, createdAt: nowIso(new Date(d.proposed_at)), ...suspendFields(s), snapshot: s.snapshot,
     });
-    await resolve(env, p.id, "applied", { suspension_id: suspension.id });
     return json({ ok: true, suspension }, 200, headers);
   }
 
@@ -95,6 +108,8 @@ export async function applyDraft(request, env, headers, p) {
 // POST /drafts/:id/discard — 버리기. 기록은 남긴다(무엇이 들어왔었는지 보이게).
 export async function discardDraft(request, env, headers, p) {
   await pending(env, p.id);
-  await resolve(env, p.id, "discarded", null);
+  const r = await env.DB.prepare("UPDATE import_drafts SET status='discarded', resolved_at=?1 WHERE id=?2 AND status='pending'")
+    .bind(nowIso(), p.id).run();
+  if (!r.meta.changes) throw new HttpError(409, "이미 처리한 초안이에요");
   return json({ ok: true }, 200, headers);
 }

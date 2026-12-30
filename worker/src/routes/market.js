@@ -2,7 +2,7 @@
 
 import { json, HttpError } from "../lib/http.js";
 import { nowIso, todayKst } from "../lib/time.js";
-import { quote, quoteBatch, search, FX_SYMBOL } from "../sources/yahoo.js";
+import { quote, quoteBatch, search, FX_SYMBOL, QUOTE_BATCH } from "../sources/yahoo.js";
 import { importProvider, parseRows } from "../sources/llm.js";
 
 // 묶음 시세(50종목/요청)라 서브요청은 몇 개 안 든다. 묶음이 실패하면 종목별로 받되 그건 40개까지.
@@ -35,7 +35,11 @@ export async function handleQuotes(url, env, headers) {
     errors.push("묶음 시세 실패, 종목별로 받음: " + String(e?.message || e));
   }
   // 묶음에서 빠진 종목(심볼 오타·묶음 실패)은 종목별로 다시 본다
-  const rest = wanted.filter((s) => !got.has(s)).slice(0, FALLBACK_SYMBOLS);
+  // 각 묶음의 원래 요청, 쿠키 최대 2회, crumb, 재요청과 초기 세션 비용.
+  const reserve = 5 * Math.ceil(wanted.length / QUOTE_BATCH) + 3;
+  const missing = [FX_SYMBOL, ...symbols.filter(s => s !== FX_SYMBOL)].filter(s => !got.has(s));
+  const rest = missing.slice(0, Math.min(FALLBACK_SYMBOLS, 50 - reserve));
+  if (rest.length < missing.length) errors.push("일부 종목은 이번 요청에서 시세를 받지 못했어요");
   const settled = await Promise.allSettled(rest.map(quote));
   settled.forEach((r, i) => {
     if (r.status === "fulfilled") got.set(rest[i], r.value);

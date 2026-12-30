@@ -121,6 +121,15 @@ async function daily(env, which, now, m) {
   const errors = [];
   const date = now.toISOString().slice(0, 10);
 
+  async function attempt(name, run, fallback) {
+    try {
+      return await run();
+    } catch (error) {
+      errors.push(name + " 실패: " + String(error?.message || error));
+      return fallback;
+    }
+  }
+
   // 1) 오늘 봉 확정 (묶음 시세, 요청 1~3번)
   let a = { bars: 0, written: 0 };
   try {
@@ -132,20 +141,20 @@ async function daily(env, which, now, m) {
 
   // 2) 새 종목 5년 백필, 3) 마지막 봉이 오래된 종목 메우기 — 남은 예산 안에서만
   const needBackfill = all.filter((s) => s.n < BACKFILL_MIN_ROWS).slice(0, Math.max(0, Math.min(BACKFILL_PER_RUN, m.fetchLeft() - 10)));
-  const b = needBackfill.length ? await refreshHistory(env, needBackfill, "5y") : { ok: 0, errors: [] };
+  const b = needBackfill.length ? await attempt("백필", () => refreshHistory(env, needBackfill, "5y"), {ok:0, errors:[]}) : { ok: 0, errors: [] };
   const stale = new Date(now.getTime() - GAP_DAYS * 86400000).toISOString().slice(0, 10);
   const done = new Set(needBackfill.map((s) => s.id));
   const gaps = pick.filter((s) => !done.has(s.id) && s.n >= BACKFILL_MIN_ROWS && (!s.last || s.last < stale))
     .slice(0, Math.max(0, Math.min(GAP_PER_RUN, m.fetchLeft() - 8)));
-  const g = gaps.length ? await refreshHistory(env, gaps, "1mo") : { ok: 0, errors: [] };
+  const g = gaps.length ? await attempt("누락 봉 채우기", () => refreshHistory(env, gaps, "1mo"), {ok:0, errors:[]}) : { ok: 0, errors: [] };
   errors.push(...b.errors, ...g.errors);
 
   // 스냅샷 날짜: UTC 날짜 = 그 거래일의 KST 날짜 (07 UTC = 16 KST 같은 날, 22 UTC = 익일 07 KST이므로 전날)
-  const snap = await snapshotStmt(env, date, which === "kr" ? "KR" : "ALL").run();
+  const snap = await attempt("스냅샷", () => snapshotStmt(env, date, which === "kr" ? "KR" : "ALL").run(), {meta:{changes:0}});
   // 판정 기록의 1주·1개월 뒤 가격 (계기판 자체 평가용, SPEC §5.6.5). 쿼리 2개.
-  const filled = await env.DB.batch(fillCallPricesStmts(env));
+  const filled = await attempt("판정 기록", () => env.DB.batch(fillCallPricesStmts(env)), []);
   // 전체 스냅샷이 확정되는 미국장 마감에서만 의견 만기 평가. 한 번에 D1 쿼리 3개.
-  const viewsEvaluated = which === "us" ? await evaluateViews(env, now) : 0;
+  const viewsEvaluated = which === "us" ? await attempt("의견 평가", () => evaluateViews(env, now), 0) : 0;
 
   // 국내 재무 이력 보강 (한 종목). 실패해도 시세·스냅샷 결과는 그대로 남긴다.
   // 예산이 모자라면 DART는 다음 실행으로 미룬다(시도 기록을 남기지 않으니 내일 다시 고른다).

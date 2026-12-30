@@ -1,3 +1,4 @@
+import { isDate } from "../../worker/src/lib/time.js";
 // MCP 읽기 툴. 전부 D1 조회만 한다(쓰기 없음). 계산은 여기서(코드가) 하고, 모델에게는 결과만 준다.
 // 금액은 원화 환산값과 표시통화 원값을 같이 준다. 축약하지 않는다.
 
@@ -13,7 +14,6 @@ const addDays = (d, n) => {
   t.setUTCDate(t.getUTCDate() + n);
   return t.toISOString().slice(0, 10);
 };
-const isDate = (s) => /^\d{4}-\d\d-\d\d$/.test(String(s || ""));
 
 class ToolError extends Error {}
 
@@ -22,7 +22,7 @@ async function fxUsdKrw(env) {
   const r = await env.DB.prepare(
     "SELECT date, close FROM prices WHERE security_id = (SELECT id FROM securities WHERE ysym = 'KRW=X') ORDER BY date DESC LIMIT 1"
   ).first();
-  return r ? { rate: r.close, date: r.date } : null;
+  return r?.close > 0 ? { rate: r.close, date: r.date } : null;
 }
 
 const toKrw = (v, ccy, fx) => (v == null ? null : ccy === "USD" ? (fx ? v * fx.rate : null) : v);
@@ -67,7 +67,7 @@ async function getPortfolio(env) {
   ]);
 
   const rows = pos.results.map((r) => {
-    const value = toKrw(r.last_price == null ? null : r.qty * r.last_price, r.currency, fx);
+    const value = toKrw(!(r.last_price > 0) ? null : r.qty * r.last_price, r.currency, fx);
     const cost = toKrw(r.qty * r.avg_price, r.avg_ccy || r.currency, fx);
     return {
       ...secOut(r),
@@ -76,22 +76,30 @@ async function getPortfolio(env) {
       avg_price_ccy: r.avg_ccy || r.currency,
       last_price: r.last_price,
       last_price_date: r.last_price_date,
-      value_krw: round(value, 0),
-      cost_krw: round(cost, 0),
+      value_krw: value,
+      cost_krw: cost,
       return_pct: cost > 0 && value != null ? pct(value / cost - 1) : null,
       expected_return_pct: r.expected_return_pct,
     };
   });
 
-  const stock = rows.reduce((a, b) => a + (b.value_krw || 0), 0);
-  const cost = rows.reduce((a, b) => a + (b.cost_krw || 0), 0);
-  const cashRows = cash.results.map((c) => ({ ...c, krw: round(toKrw(c.amount, c.currency, fx), 0) }));
-  const cashKrw = cashRows.reduce((a, b) => a + (b.krw || 0), 0);
-  const total = stock + cashKrw;
-  for (const r of rows) r.weight_pct = total > 0 && r.value_krw != null ? pct(r.value_krw / total) : null;
-
-  const sectors = {};
-  for (const r of rows) sectors[r.sector || "기타"] = round((sectors[r.sector || "기타"] || 0) + (r.value_krw || 0), 0);
+  const sum = (items, key) => items.every(r => Number.isFinite(r[key]))
+    ? items.reduce((n, r) => n + r[key], 0) : null;
+  const stock = sum(rows, "value_krw");
+  const cost = sum(rows, "cost_krw");
+  const cashRows = cash.results.map(c => ({ ...c, krw: c.amount === 0 ? 0 : toKrw(c.amount, c.currency, fx) }));
+  const cashKrw = sum(cashRows, "krw");
+  const total = stock != null && cashKrw != null ? stock + cashKrw : null;
+  const sectors = Object.create(null);
+  for (const r of rows) {
+    r.weight_pct = total > 0 ? pct(r.value_krw / total) : null;
+    const key = r.sector || "기타";
+    sectors[key] = sectors[key] === null || r.value_krw == null ? null : (sectors[key] || 0) + r.value_krw;
+    r.value_krw = round(r.value_krw, 0);
+    r.cost_krw = round(r.cost_krw, 0);
+  }
+  for (const key of Object.keys(sectors)) sectors[key] = round(sectors[key], 0);
+  for (const c of cashRows) c.krw = round(c.krw, 0);
 
   return {
     as_of: nowKst(),
@@ -99,8 +107,11 @@ async function getPortfolio(env) {
     fx_usdkrw: fx,
     total: {
       stock_krw: round(stock, 0), cash_krw: round(cashKrw, 0), total_krw: round(total, 0),
-      cost_krw: round(cost, 0), pl_krw: round(stock - cost, 0), pl_pct: cost > 0 ? pct(stock / cost - 1) : null,
+      cost_krw: round(cost, 0), pl_krw: stock == null || cost == null ? null : round(stock - cost, 0), pl_pct: stock != null && cost > 0 ? pct(stock / cost - 1) : null,
     },
+    // 합계가 비었으면 무엇이 빠져서인지 알려 준다
+    ...(total == null && { missing: rows.filter(r => r.value_krw == null).map(r => r.name)
+      .concat(cashRows.filter(c => c.krw == null).map(c => c.currency + " 현금")) }),
     positions: rows,
     cash: cashRows,
     sector_krw: sectors,
@@ -280,16 +291,16 @@ async function getCompany(env, args) {
   const prev = last.results[1] || null;
   const latestQuarterRows = fin.results.filter((f) => f.period_type === "Q").slice(0, 4);
   const hasUnnormalizedFinancials = latestQuarterRows.some((f) => !f.currency || f.currency !== sec.currency);
-  const quarters = fin.results.filter((f) => f.period_type === "Q" && f.currency === sec.currency).slice(0, 4);
+  const quarters = hasUnnormalizedFinancials ? [] : latestQuarterRows;
   const quarterSpan = quarters.length === 4
     ? (Date.parse(quarters[0].period_end) - Date.parse(quarters[3].period_end)) / 86400000
     : null;
   const ttm = quarters.length === 4 && quarterSpan >= 240 && quarterSpan <= 300
     ? {
         periods: quarters.map((q) => q.period_end).reverse(),
-        revenue: quarters.reduce((a, b) => a + (b.revenue || 0), 0),
-        operating_income: quarters.reduce((a, b) => a + (b.operating_income || 0), 0),
-        net_income: quarters.reduce((a, b) => a + (b.net_income || 0), 0),
+        revenue: quarters.every(q => q.revenue != null) ? quarters.reduce((a,b) => a + b.revenue, 0) : null,
+        operating_income: quarters.every(q => q.operating_income != null) ? quarters.reduce((a,b) => a + b.operating_income, 0) : null,
+        net_income: quarters.every(q => q.net_income != null) ? quarters.reduce((a,b) => a + b.net_income, 0) : null,
         eps: quarters.every((q) => q.eps != null) ? round(quarters.reduce((a, b) => a + b.eps, 0), 4) : null,
       }
     : null;
@@ -325,8 +336,8 @@ async function getCompany(env, args) {
       : null,
     ttm,
     valuation: {
-      per_ttm: ttm?.eps && price ? round(price.close / ttm.eps) : null,
-      pbr: bps && price ? round(price.close / bps) : null,
+      per_ttm: ttm?.eps > 0 && price ? round(price.close / ttm.eps) : null,
+      pbr: bps > 0 && price ? round(price.close / bps) : null,
       bps,
       ready: !hasUnnormalizedFinancials,
       note: hasUnnormalizedFinancials

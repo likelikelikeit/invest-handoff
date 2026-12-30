@@ -10,7 +10,8 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseChart } from "../src/sources/yahoo.js";
-import { BACKFILL_MIN_ROWS } from "../src/lib/prices.js";
+import { sqlEnv } from "./lib-local.mjs";
+import { BACKFILL_MIN_ROWS, upsertPricesStmt } from "../src/lib/prices.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cwd = resolve(here, "..");
@@ -50,21 +51,13 @@ const secs = d1(
 console.log("백필 대상 " + secs.length + "종목 (" + where + ", " + range + ")");
 if (!secs.length) process.exit(0);
 
-const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
 const lines = [];
 let total = 0;
 for (const s of secs) {
   try {
     const rows = history(s.ysym, range);
     for (let i = 0; i < rows.length; i += CHUNK) {
-      const packed = JSON.stringify(rows.slice(i, i + CHUNK).map((r) => [r.date, r.open, r.high, r.low, r.close, r.volume, r.adj_close]));
-      lines.push(
-        "INSERT INTO prices (security_id, date, open, high, low, close, volume, adj_close) SELECT " + s.id +
-        ", json_extract(value,'$[0]'), json_extract(value,'$[1]'), json_extract(value,'$[2]'), json_extract(value,'$[3]'), " +
-        "json_extract(value,'$[4]'), json_extract(value,'$[5]'), json_extract(value,'$[6]') FROM json_each(" + q(packed) + ") WHERE true " +
-        "ON CONFLICT(security_id, date) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low, " +
-        "close=excluded.close, volume=excluded.volume, adj_close=excluded.adj_close;"
-      );
+      lines.push(upsertPricesStmt(sqlEnv, s.id, rows.slice(i, i + CHUNK)).sql + ";");
     }
     total += rows.length;
     console.log("  " + s.ysym + " " + rows.length + "행 (" + rows[0].date + " ~ " + rows[rows.length - 1].date + ")");
@@ -74,6 +67,7 @@ for (const s of secs) {
   await new Promise((r) => setTimeout(r, 300)); // 야후에 예의
 }
 
+if (!lines.length) throw new Error("일봉을 한 건도 받지 못했어요");
 mkdirSync(dirname(outFile), { recursive: true });
 writeFileSync(outFile, lines.join("\n") + "\n");
 console.log("총 " + total + "행 → " + outFile);

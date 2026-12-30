@@ -83,3 +83,12 @@ describe("목표가 산출 방식 표기", () => {
     expect(basisParts({ metric: "ev_ebitda", value: 2400, multiple: 12 }, usd).target).toBeNull();
   });
 });
+
+it("EV 밴드와 시나리오에서 순부채 결측과 0 구분", () => {
+  const row = {ebitda:10, shares:10};
+  const assumptions = {metric:"ev_ebitda", value:10, multiple:5, shares:10};
+  expect.soft(bandPrice(row, "ev_ebitda", 5)).toBeNull();
+  expect.soft(scenarioTarget(assumptions)).toBeNull();
+  expect(bandPrice({...row,net_debt:0}, "ev_ebitda", 5)).toBe(5);
+  expect(scenarioTarget({...assumptions,net_debt:0})).toBe(5);
+});

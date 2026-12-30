@@ -1,7 +1,7 @@
 // 종목·관심종목·현금.
 
 import { json, HttpError, readJson } from "../lib/http.js";
-import { nowIso } from "../lib/time.js";
+import { nowIso, nextEdit } from "../lib/time.js";
 
 const MARKETS = ["KR", "US"];
 const CURRENCIES = ["KRW", "USD"];
@@ -206,22 +206,34 @@ export async function listCash(request, env, headers) {
 
 /** [{currency, amount}] 여러 통화를 한 번에. 초안 승인(§7.9)과 /cash가 같이 쓴다. */
 export async function putCashRows(env, rows) {
+  const stmts = cashStatements(env, rows);
+  if (stmts.length) await env.DB.batch(stmts);
+  return rows;
+}
+
+export function cashStatements(env, rows) {
   const at = nowIso();
-  const stmts = rows.map((r) => {
+  return rows.map((r) => {
     const ccy = oneOf(r.currency, CURRENCIES, "currency");
     const amount = Number(r.amount);
-    if (!Number.isFinite(amount) || amount < 0) throw new HttpError(400, "amount는 0 이상의 숫자여야 합니다");
+    if (!String(r.amount ?? "").trim() || !Number.isFinite(amount) || amount < 0) throw new HttpError(400, "amount는 0 이상의 숫자여야 합니다");
+    if (r.expected_updated_at !== undefined) {
+      return env.DB.prepare(
+        "INSERT INTO cash(currency,amount,updated_at) SELECT ?1,?2,?3 " +
+        "WHERE (SELECT updated_at FROM cash WHERE currency=?1) IS ?4 " +
+        "ON CONFLICT(currency) DO UPDATE SET amount=excluded.amount,updated_at=excluded.updated_at"
+      ).bind(ccy,amount,nextEdit(r.expected_updated_at),r.expected_updated_at);
+    }
     return env.DB.prepare(
       "INSERT INTO cash (currency, amount, updated_at) VALUES (?1, ?2, ?3) " +
       "ON CONFLICT(currency) DO UPDATE SET amount = excluded.amount, updated_at = excluded.updated_at"
     ).bind(ccy, amount, at);
   });
-  if (stmts.length) await env.DB.batch(stmts);
-  return rows;
 }
 
 export async function putCash(request, env, headers, p) {
-  const amount = (await readJson(request)).amount;
-  await putCashRows(env, [{ currency: p.currency, amount }]);
+  const {amount, expected_updated_at} = await readJson(request);
+  const [write] = cashStatements(env, [{currency:p.currency,amount,expected_updated_at}]);
+  if (!(await write.run()).meta.changes) throw new HttpError(409, "다른 기기에서 현금을 바꿨어요. 새 값을 확인한 뒤 다시 저장해 주세요");
   return json({ ok: true }, 200, headers);
 }

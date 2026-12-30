@@ -15,8 +15,9 @@
   const fmtOf = (v) => valueFmt({ ysym: v.ysym, currency: v.currency, asset_class: "equity" });
 </script>
 
+{#if data.viewsError}<p class="empty">{data.viewsError}</p>{/if}
 {#if !rows.length}
-  <p class="empty">아직 의견이 없습니다.</p>
+  {#if !data.viewsError}<p class="empty">아직 의견이 없습니다.</p>{/if}
 {:else}
   <ul class="list">
     {#each rows as r (r.kind + (r.kind === "view" ? r.view.security_id : r.holding.id))}

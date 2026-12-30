@@ -5,12 +5,18 @@
   import { stamp } from "../lib/format.js";
 
   let notes = $state([]);
+  let loadError = $state(false);
+  let sequence = 0;
 
   async function load() {
+    const request = ++sequence;
     try {
-      notes = (await api("/notes?limit=5")).notes;
+      const result = await api("/notes?limit=5");
+      if (request !== sequence) return;
+      notes = result.notes;
+      loadError = false;
     } catch {
-      notes = [];
+      if (request === sequence) loadError = true;
     }
   }
 
@@ -24,6 +30,7 @@
   const STANCE = { positive: ["긍정", "up"], negative: ["부정", "down"], neutral: ["중립", "flat"] };
 </script>
 
+{#if loadError}<p class="note">종합 의견을 불러오지 못했어요</p>{/if}
 {#if notes.length}
   <ul class="list">
     {#each notes as n (n.id)}
@@ -37,7 +44,7 @@
       </li>
     {/each}
   </ul>
-{:else}
+{:else if !loadError}
   <p class="empty">테마·섹터·매크로에 대한 종합 의견을 적어두면 여기 모입니다.
     <button class="btn sm" onclick={() => (ui.noteForm = {})}>종합 의견 쓰기</button>
   </p>

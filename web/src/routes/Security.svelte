@@ -74,21 +74,25 @@
   }
   $effect(() => { if (data.loaded && id) { fetchSec(); fetchFundamentals(); } });
   $effect(() => {
-    if (h) {
-      qty = qtyStr(h.qty);
-      avg = Math.round(h.avg).toLocaleString("ko-KR");
+    if (pos) {
+      const full = { maximumFractionDigits: 10 };
+      qty = pos.qty.toLocaleString("ko-KR", full);
+      avg = pos.avg_price.toLocaleString("ko-KR", full);
     }
   });
 
   async function savePos() {
+    if (busy || !pos) return;
+    if (!qty.trim() || !avg.trim()) return toast("수량과 평단을 확인해 주세요");
     busy = true;
     try {
-      const r = await api("/portfolio/positions/" + id, { method: "PUT", body: { qty: parseNum(qty), avg_price: parseNum(avg), avg_ccy: "KRW", source: "manual" } });
+      const r = await api("/portfolio/positions/" + id, { method: "PUT", body: { qty: Number(qty.replaceAll(",", "")), avg_price: Number(avg.replaceAll(",", "")), avg_ccy: pos.avg_ccy, expected_updated_at: pos.updated_at, source: "manual" } });
       await load();
       toast("보유를 수정했습니다");
       askChanges(r.changes);
     } catch (e) {
       toast("실패: " + e.message);
+      if (e.status === 409) await load(); // 다른 기기에서 바꾼 값을 바로 보여 준다
     } finally {
       busy = false;
     }
@@ -97,11 +101,12 @@
   async function clearPos() {
     if (!confirm(sec.name + " 보유를 정리할까요? (전량 매도 등) 종목과 기록은 남습니다.")) return;
     try {
-      const r = await api("/portfolio/positions/" + id, { method: "DELETE" });
+      const r = await api("/portfolio/positions/" + id, { method: "DELETE", ifMatch: pos.updated_at });
       await load();
       askChanges(r.changes);
     } catch (e) {
       toast("실패: " + e.message);
+      if (e.status === 409) await load(); // 다른 기기에서 바꾼 값을 바로 보여 준다
     }
   }
 
@@ -198,13 +203,13 @@
       <Section id="sd-mine" title="내 보유">
         <dl class="mine">
           <div><dt>수량</dt><dd class="num">{qtyDisplay(h.qty)}주</dd></div>
-          <div><dt>평단</dt><dd class="num">{won(h.avg)}</dd></div>
-          <div><dt>평가액</dt><dd class="num">{won(h.qty * h.price)}</dd></div>
-          <div><dt>평가손익</dt><dd class="num {tone((h.price - h.avg) * h.qty)}">{wonSigned((h.price - h.avg) * h.qty)} ({pctSigned(h.avg > 0 ? (h.price / h.avg - 1) * 100 : 0)})</dd></div>
+          <div><dt>평단</dt><dd class="num">{h.missingCost ? "—" : won(h.avg)}</dd></div>
+          <div><dt>평가액</dt><dd class="num">{h.stale ? "시세 없음" : won(h.qty * h.price)}</dd></div>
+          <div><dt>평가손익</dt><dd class="num {tone((h.price - h.avg) * h.qty)}">{#if h.stale || h.missingCost}—{:else}{wonSigned((h.price - h.avg) * h.qty)} ({pctSigned(h.avg > 0 ? (h.price / h.avg - 1) * 100 : 0)}){/if}</dd></div>
         </dl>
         <div class="edit">
           <label><span>수량</span><input class="num" bind:value={qty} inputmode="decimal" /></label>
-          <label><span>평단(원)</span><input class="num" bind:value={avg} inputmode="numeric" /></label>
+          <label><span>평단({pos.avg_ccy === "USD" ? "달러" : "원"})</span><input class="num" bind:value={avg} inputmode="decimal" /></label>
           <button class="btn primary" onclick={savePos} disabled={busy}>보유 수정</button>
         </div>
         <button class="btn sm link" onclick={clearPos}>보유 정리</button>

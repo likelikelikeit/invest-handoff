@@ -5,8 +5,9 @@
 // 넘으면 그 뒤 호출이 전부 "Too many subrequests"로 죽고 같은 실행의 다른 종목까지 실패한다.
 // 그래서 (1) 실제로 몇 번 불렀는지 세어 보고에 남기고, (2) 비싼 단계 앞에서 남은 예산을 보고 멈춘다.
 //
-// fetch 전역과 D1 문장·배치 메서드를 잠깐 감싸는 방식이다. 크론 실행은 한 isolate에서 하나씩 돌므로
-// 충분하고, 끝나면 restore()로 되돌린다.
+// fetch 전역과 D1 문장·배치 메서드를 잠깐 감싸는 방식이다. 실행이 겹치면 해당 구간의 호출을 양쪽에서 보수적으로 센다.
+// 마지막 실행이 끝나야 원래 메서드로 복원한다.
+const listeners = new WeakMap();
 
 export const SUBREQUEST_LIMIT = 50;
 // 소스가 재시도·세션 갱신으로 예상보다 몇 번 더 부를 수 있어 여유를 둔다.
@@ -26,8 +27,22 @@ export function meter(env) {
     if (typeof orig !== "function") return;
     // 바인딩이 덮어쓰기를 막아 두었으면 세지 않을 뿐, 크론은 그대로 돈다
     try {
-      obj[key] = function (...args) { count(...args); return orig.apply(this, args); };
-      undo.push(() => { obj[key] = orig; });
+      let counts = listeners.get(orig);
+      if (!counts) {
+        counts = new Set();
+        const wrapped = function (...args) {
+          for (const listener of counts) listener(...args);
+          return orig.apply(this, args);
+        };
+        obj[key] = wrapped;
+        counts.restore = () => { if (obj[key] === wrapped) obj[key] = orig; };
+        listeners.set(wrapped, counts);
+      }
+      counts.add(count);
+      undo.push(() => {
+        counts.delete(count);
+        if (!counts.size) counts.restore();
+      });
     } catch { /* 계량 포기 */ }
   };
 

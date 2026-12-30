@@ -8,10 +8,20 @@
 
   let { id, fmt } = $props();
   let calls = $state([]);
+  let loadError = $state(false);
+  let sequence = 0;
   let openId = $state(null);
 
   async function fetchCalls() {
-    try { calls = (await api("/tech/calls?security_id=" + id)).calls; } catch { calls = []; }
+    const request = ++sequence;
+    try {
+      const result = await api("/tech/calls?security_id=" + id);
+      if (request !== sequence) return;
+      calls = result.calls;
+      loadError = false;
+    } catch {
+      if (request === sequence) loadError = true;
+    }
   }
   $effect(() => { id; fetchCalls(); });
   $effect(() => {
@@ -30,7 +40,8 @@
   }
 </script>
 
-{#if !calls.length}
+{#if loadError}<p class="note">판정 기록을 불러오지 못했어요</p>{/if}
+{#if !calls.length && !loadError}
   <p class="note">기술적 분석 기록이 없습니다. 위의 매매 적합도 버튼에서 지표를 확인하고 기록할 수 있습니다.</p>
 {:else}
   <ul class="list">

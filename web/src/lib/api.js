@@ -13,16 +13,16 @@ function tokenTag(token) {
   return (h >>> 0).toString(36);
 }
 
-function cacheKey(url) {
+function cacheKey(url, token) {
   const u = new URL(url);
-  u.searchParams.set("__invest_cache", tokenTag(settings.token));
+  u.searchParams.set("__invest_cache", tokenTag(token));
   return u.toString();
 }
 
-async function cached(url) {
+async function cached(url, token) {
   if (!globalThis.caches) return null;
   try {
-    const hit = await (await caches.open(API_CACHE)).match(cacheKey(url));
+    const hit = await (await caches.open(API_CACHE)).match(cacheKey(url, token));
     if (!hit) return null;
     const saved = await hit.json();
     return saved?.data && typeof saved.data === "object"
@@ -30,11 +30,11 @@ async function cached(url) {
   } catch { return null; }
 }
 
-async function remember(url, data) {
+async function remember(url, data, token) {
   if (!globalThis.caches || typeof Response === "undefined") return;
   try {
     const payload = JSON.stringify({ at: new Date().toISOString(), data });
-    await (await caches.open(API_CACHE)).put(cacheKey(url), new Response(payload, { headers: { "Content-Type": "application/json" } }));
+    await (await caches.open(API_CACHE)).put(cacheKey(url, token), new Response(payload, { headers: { "Content-Type": "application/json" } }));
   } catch { /* 캐시 실패가 정상 요청을 깨뜨리면 안 된다 */ }
 }
 
@@ -52,8 +52,14 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = "GET", body, fetchImpl = fetch } = {}) {
+export async function api(path, { method = "GET", body, ifMatch, fetchImpl = fetch } = {}) {
+  const token = settings.token;
+  const base = settings.apiBase;
+  const checkSession = () => {
+    if (settings.token !== token || settings.apiBase !== base) throw new ApiError(401, "연결 설정이 바뀌었어요");
+  };
   const headers = {};
+  if (ifMatch) headers["If-Match"] = ifMatch;
   if (settings.token) headers.Authorization = "Bearer " + settings.token;
   if (body !== undefined && typeof body !== "string") headers["Content-Type"] = "application/json";
 
@@ -67,7 +73,8 @@ export async function api(path, { method = "GET", body, fetchImpl = fetch } = {}
     });
   } catch {
     if (method === "GET") {
-      const hit = await cached(url);
+      const hit = await cached(url, token);
+      checkSession();
       if (hit) return hit;
     }
     throw new ApiError(0, "서버에 연결하지 못했습니다. 네트워크나 주소를 확인하세요");
@@ -75,10 +82,13 @@ export async function api(path, { method = "GET", body, fetchImpl = fetch } = {}
 
   let data = null;
   try { data = await res.json(); } catch { /* 본문 없음 */ }
+  checkSession();
   if (res.status === 401) throw new ApiError(401, "토큰이 없거나 틀립니다. 더보기 → 설정에서 넣어주세요");
   if (!res.ok || (data && data.ok === false)) {
     throw new ApiError(res.status, (data && data.error) || "요청 실패 (" + res.status + ")");
   }
-  if (method === "GET" && data && typeof data === "object") await remember(url, data);
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new ApiError(res.status, "서버 응답을 확인할 수 없어요");
+  if (method === "GET") await remember(url, data, token);
+  checkSession();
   return data;
 }
