@@ -205,12 +205,14 @@ export async function patchView(request, env, headers, p) {
     f.upside_pct = f.target_price / cur.price_at - 1;
     cols.push("upside_pct");
   }
-  if ((f.target_price !== undefined && f.target_price !== cur.target_price) ||
-      (f.horizon_months !== undefined && f.horizon_months !== cur.horizon_months)) {
-    for (const key of ["hit","hit_date","evaluated_at","price_at_horizon","actual_return","target_return","abs_error"]) {
-      f[key] = null;
-      cols.push(key);
-    }
+  // 만기 전에 바꾸면 조기 적중(§5.2.5)은 옛 값 기준이라 무효다. 다음 크론이 새 값으로 다시 본다.
+  // 이미 매긴 만기 성적은 그대로 둔다 [사용자 결정 2026-12-30].
+  if (!cur.evaluated_at &&
+      ((f.target_price !== undefined && f.target_price !== cur.target_price) ||
+       (f.horizon_months !== undefined && f.horizon_months !== cur.horizon_months))) {
+    f.hit = null;
+    f.hit_date = null;
+    cols.push("hit", "hit_date");
   }
   f.edited_at = nextEdit(cur.edited_at);
   cols.push("edited_at");
@@ -218,8 +220,8 @@ export async function patchView(request, env, headers, p) {
   if (body.expected_price_at !== undefined && body.expected_price_at !== cur.price_at) throw new HttpError(409, "주식 분할로 가격 단위가 바뀌었어요. 쓴 내용을 복사한 뒤 다시 열어 주세요");
   const expected = body.expected_edited_at === undefined ? cur.edited_at : body.expected_edited_at;
   const saved = await env.DB.prepare(
-    "UPDATE views SET " + cols.map(c => c + " = ?").join(", ") + " WHERE id = ? AND edited_at IS ? AND price_at = ?"
-  ).bind(...cols.map(c => f[c]), p.id, expected, cur.price_at).run();
+    "UPDATE views SET " + cols.map(c => c + " = ?").join(", ") + " WHERE id = ? AND edited_at IS ? AND price_at = ? AND evaluated_at IS ?"
+  ).bind(...cols.map(c => f[c]), p.id, expected, cur.price_at, cur.evaluated_at).run();
   if (!saved.meta.changes) throw new HttpError(409, "다른 기기에서 수정했어요. 쓴 내용을 복사한 뒤 다시 열어 주세요");
   const v = await env.DB.prepare(SELECT + "WHERE v.id = ?1").bind(p.id).first();
   return json({ ok: true, view: out(v) }, 200, headers);

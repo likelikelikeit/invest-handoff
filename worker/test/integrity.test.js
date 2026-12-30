@@ -77,11 +77,22 @@ it("미국 마감 시 한국의 새 거래일을 미리 평가하지 않음",asy
  const env=viewDb();
  expect(await evaluateViews(env,new Date("2027-01-03T22:00Z"))).toBe(0);
 });
-it("만기 후 목표 변경은 재평가",async()=>{
- const env=viewDb();
+it("만기 성적은 목표가와 기간을 고쳐도 그대로 둠",async()=>{
+ const env=viewDb(), grade=()=>env.DB.raw.prepare("select evaluated_at,hit,hit_date,price_at_horizon,actual_return,target_return,abs_error from views").get();
  await evaluateViews(env,new Date("2027-01-05T22:00Z"));
- await patchView({json:async()=>({target_price:110})},env,{},{id:1});
- expect(env.DB.raw.prepare("select evaluated_at from views").get().evaluated_at).toBeNull();
+ const before=grade();
+ expect(before.evaluated_at).toBeTruthy();
+ await patchView({json:async()=>({target_price:110,horizon_months:24})},env,{},{id:1});
+ await evaluateViews(env,new Date("2027-01-06T22:00Z"));
+ expect(grade()).toEqual(before);
+});
+it("만기 전에 목표가나 기간을 고치면 조기 적중을 다시 봄",async()=>{
+ for(const change of [{target_price:130},{horizon_months:2}]){
+  const env=viewDb();
+  env.DB.raw.exec("UPDATE views SET hit=1, hit_date='2026-12-10'");
+  await patchView({json:async()=>change},env,{},{id:1});
+  expect(env.DB.raw.prepare("select hit,hit_date from views").get()).toMatchObject({hit:null,hit_date:null});
+ }
 });
 it("평가하는 사이 고친 의견에는 옛 성적을 쓰지 않음",async()=>{
  const env=viewDb(), prepare=env.DB.prepare.bind(env.DB);
